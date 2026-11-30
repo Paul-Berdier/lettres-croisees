@@ -251,3 +251,17 @@ test('normalisation rapide des graphies en minuscules, identique à la décompos
   assert.equal(normalizeWord('e\u0301te\u0301'), 'ETE');
   assert.equal(normalizeWord('bō'), 'BO');
 });
+
+test('le dictionnaire complet : vocabulaire courant inclus, mots rares à part', () => {
+  assert.deepEqual(warnings, []);
+  assert.ok(dict.size > 1_200_000, `${dict.size} mots`);
+  assert.ok(dict.coreSize > 350_000 && dict.coreSize < 500_000, `${dict.coreSize} mots courants`);
+  const core = new Set(dict.coreWords());
+  assert.equal(core.size, dict.coreSize);
+  for (const w of ['MAISON', 'COURRIEL', 'WU', 'QI', 'EMOJI']) assert.ok(core.has(w), w);
+  // Formes rares du seul Wiktionnaire : acceptées, mais pas jouées par l'ordinateur.
+  for (const w of ['DESEBOURIFFERAI', 'REDEMASCLAMES']) {
+    assert.equal(dict.has(w), true, w);
+    assert.equal(core.has(w), false, w);
+  }
+});

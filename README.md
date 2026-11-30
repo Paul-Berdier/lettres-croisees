@@ -27,12 +27,28 @@ partage le code ou le lien d'invitation.
 
 ## Dictionnaire
 
-Le dictionnaire officiel des compétitions n'étant pas libre de droits, le jeu utilise la liste
-libre [`an-array-of-french-words`](https://github.com/words/an-array-of-french-words)
-(licence MIT) : environ 311 000 mots jouables une fois normalisés (majuscules, sans accents,
-de 2 à 15 lettres, conjugaisons et pluriels compris).
+Le dictionnaire officiel des compétitions n'étant pas libre de droits, le jeu réunit des
+listes libres, environ 1,3 million de mots jouables une fois normalisés (majuscules, sans
+accents, de 2 à 15 lettres, conjugaisons et pluriels compris) :
 
-Pour l'ajuster, modifiez puis redéployez :
+| Liste | Licence |
+| --- | --- |
+| [`an-array-of-french-words`](https://github.com/words/an-array-of-french-words) (paquet npm, liste de base) | MIT (liste CC0) |
+| `data/grammalecte-mots.txt.gz`, tiré du lexique [Grammalecte](https://grammalecte.net) 7.7 | MPL-2.0 |
+| `data/morphalou-mots.txt.gz`, tiré de [Morphalou](https://www.cnrtl.fr/lexiques/morphalou/) 3.1 (ATILF) | LGPL-LR |
+| `data/wiktionnaire-mots.txt.gz`, tiré du [Wiktionnaire](https://fr.wiktionary.org) via [kaikki.org](https://kaikki.org/frwiktionary/) | CC BY-SA 4.0 |
+
+Le code du jeu reste sous licence MIT ; chaque liste de mots garde sa propre licence, dans
+son propre fichier, avec son texte dans `data/licences/`. Les noms propres, prénoms, sigles,
+symboles, unités, abréviations, préfixes, lettres et fautes d'orthographe sont écartés.
+L'adversaire ordinateur ne doit jouer que le vocabulaire courant (liste de base et
+Grammalecte, `coreWords()`).
+
+Les trois fichiers `.txt.gz` se reconstruisent avec `scripts/build-lexiques.mjs`, à partir
+des fichiers sources téléchargés à la main : voir [`data/SOURCES.md`](data/SOURCES.md)
+(sources, filtres, commande, empreintes SHA-256).
+
+Pour ajuster le dictionnaire, modifiez puis redéployez :
 
 - `data/ajouts.txt` : mots acceptés en plus (un par ligne) ;
 - `data/retraits.txt` : mots refusés.
@@ -132,5 +148,6 @@ version déployée (`version`).
 - `src/app.js` : serveur HTTP (Express) et événements temps réel (Socket.IO).
 - `src/process.js` et `src/server.js` : démarrage, arrêt propre et plantages du processus.
 - `src/dictionary.js` : chargement et normalisation du dictionnaire.
+- `scripts/build-lexiques.mjs` : outil de mainteneur qui fabrique les listes de mots de `data/`.
 - `public/` : interface web (HTML, CSS, JavaScript sans étape de compilation).
 - `test/` : tests (`node --test`).
