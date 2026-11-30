@@ -1,0 +1,49 @@
+# Mots ajoutés au dictionnaire de base (un mot par ligne, accents facultatifs).
+# Les lignes commençant par # sont ignorées. Redémarrez le serveur après modification.
+
+# Mots de deux lettres
+AA
+BI
+DA
+KA
+OK
+OM
+QI
+
+# Mots courts utiles en jeu
+AAS
+ETA
+ETAS
+GNU
+GNUS
+KAS
+KHI
+KHIS
+KOHL
+KOHLS
+KOHOL
+KOHOLS
+MIX
+OMS
+OUD
+OUDS
+QAT
+QATS
+QIS
+SAX
+SKA
+SKAS
+SPA
+SPAS
+SPI
+SPIS
+TAU
+TAUS
+WEB
+WEBS
+WOK
+WOKS
+YOD
+YODS
+ZEF
+ZEFS

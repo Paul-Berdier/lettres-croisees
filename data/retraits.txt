@@ -1,0 +1,3 @@
+# Mots retirés du dictionnaire (un mot par ligne, accents facultatifs).
+# Les abréviations d'unités (KG, KM, CM…) sont déjà retirées par défaut.
+# Les lignes commençant par # sont ignorées. Redémarrez le serveur après modification.

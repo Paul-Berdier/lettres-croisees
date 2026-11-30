@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Lettres croisées</title>
+    <meta name="description" content="Jeu de mots croisés en ligne, de 2 à 4 joueurs, avec dictionnaire français." />
+    <meta name="theme-color" content="#1F3A6E" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/socket.io/socket.io.min.js" defer></script>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <div id="app" class="app"><p class="loading">Chargement…</p></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <dialog id="dialog" class="dialog"></dialog>
+    <noscript>Ce jeu a besoin de JavaScript pour fonctionner.</noscript>
+  </body>
+</html>

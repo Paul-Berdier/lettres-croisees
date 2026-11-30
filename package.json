@@ -1,0 +1,25 @@
+{
+  "name": "lettres-croisees",
+  "version": "1.0.0",
+  "description": "Jeu de lettres en ligne de 2 à 4 joueurs avec dictionnaire français",
+  "type": "module",
+  "private": true,
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "an-array-of-french-words": "^2.0.0",
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}
