@@ -132,6 +132,15 @@ test('téléphone : plateau, chevalet et Jouer à l’écran, bandeau de même h
   await me2.close();
   const skip = other2.locator('[data-action="skip-absent"]');
   await expect(skip).toBeVisible();
+  // Lu seul (au Tab), le bouton nomme le joueur dont il passe le tour ; le délai s'écoule.
+  const absent = me2 === host.page ? 'd’Alice' : 'de Bruno';
+  const skipName = new RegExp(`^Passer le tour ${absent} \\(dans \\d+ s\\)$`);
+  await expect(skip).toHaveAccessibleName(skipName);
+  await expect(skip).toBeDisabled();
+  const when = skip.locator('.turn__skip-when');
+  const firstWait = await when.textContent();
+  await expect(when).not.toHaveText(firstWait, { timeout: 3000 });
+  await expect(skip).toHaveAccessibleName(skipName);
   for (const size of PHONE_SIZES) {
     await setSize([other2], size);
     const l = await layout(other2);
@@ -175,6 +184,33 @@ test('téléphone : toucher une case puis ses lettres écrit le mot, dans les de
   await cell(me, 7, 8).tap();
   await expect.poll(() => pendingCells(me)).toEqual(['7,6', '7,7']);
   await expect(cell(me, 7, 8)).toHaveClass(/cell--cursor/);
+
+  // « Reprendre » : les lettres reviennent et le curseur retourne au début du mot ; la lettre
+  // touchée ensuite s'écrit sur cette case, pas là où le mot s'arrêtait.
+  await me.locator('[data-action="recall"]').tap();
+  await expect(me.locator('.tile--pending')).toHaveCount(0);
+  await expect(cursor).toHaveCount(1);
+  await expect(cell(me, 7, 6)).toHaveClass(/cell--cursor/);
+  await expect(cell(me, 7, 6)).toHaveClass(/cursor-h/);
+  await expect(me.locator('.preview')).toHaveText(
+    'Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire vers le bas.',
+  );
+  await letters.first().tap();
+  await expect.poll(() => pendingCells(me)).toEqual(['7,6']);
+  await expect(cell(me, 7, 7)).toHaveClass(/cell--cursor/);
+
+  // Case touchée ailleurs sans rien y écrire : « Reprendre » ne laisse aucun curseur, et l'on
+  // peut de nouveau choisir une lettre, puis sa case.
+  await cell(me, 9, 9).tap();
+  await expect(cell(me, 9, 9)).toHaveClass(/cell--cursor/);
+  await me.locator('[data-action="recall"]').tap();
+  await expect(me.locator('.tile--pending')).toHaveCount(0);
+  await expect(cursor).toHaveCount(0);
+  await letters.first().tap();
+  await expect(me.locator('.preview')).toHaveText(/^Touchez une case pour poser le [A-Z]\.$/);
+  await cell(me, 7, 7).tap();
+  await expect.poll(() => pendingCells(me)).toEqual(['7,7']);
+  await expect(cursor).toHaveCount(0);
 
   // Deux touchers sur la même case : on écrit vers le bas.
   await me.locator('[data-action="recall"]').tap();

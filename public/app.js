@@ -1380,9 +1380,12 @@ function skipButton(room, g) {
     offlineSince !== null &&
     g.players.some((p) => p.id === room.you && !p.resigned);
   if (!absent) return '';
+  // À l'écran, « Au tour de Bob » précède le bouton ; lu seul (au Tab), il nomme le joueur.
+  // Un seul élément dans le bouton (flex) : le libellé garde des espaces ordinaires.
+  const who = `<span class="sr-only"> ${esc(ofName(currentPlayer.name))}</span>`;
   return `<button class="btn btn--quiet turn__skip" data-action="skip-absent" data-offline-since="${offlineSince}" ${
     skipWait(offlineSince) > 0 ? 'disabled' : ''
-  }>${skipLabel(offlineSince)}</button>`;
+  }><span>Passer le tour${who} <span class="turn__skip-when">${skipWhen(offlineSince)}</span></span></button>`;
 }
 
 function scoresView(room, g) {
@@ -1644,19 +1647,20 @@ function skipWait(offlineSince) {
   return Math.max(0, Math.ceil((state.config.skipGraceSeconds * 1000 - elapsed) / 1000));
 }
 
-/** Le joueur concerné est nommé juste avant, dans la ligne du tour (« Au tour de Bob »). */
-function skipLabel(offlineSince) {
+/** Fin du bouton « Passer le tour » d'un absent : quand on pourra le passer. */
+function skipWhen(offlineSince) {
   const wait = skipWait(offlineSince);
-  return wait > 0 ? `Passer son tour (dans ${wait} s)` : 'Passer son tour (hors ligne)';
+  return wait > 0 ? `(dans ${wait} s)` : '(hors ligne)';
 }
 
 function updateSkipButton() {
   const button = $('[data-action="skip-absent"]');
-  if (!button) return;
+  const when = button?.querySelector('.turn__skip-when');
+  if (!when) return;
   const since = Number(button.dataset.offlineSince);
   button.disabled = skipWait(since) > 0;
-  const label = skipLabel(since);
-  if (button.textContent !== label) button.textContent = label;
+  const label = skipWhen(since);
+  if (when.textContent !== label) when.textContent = label;
 }
 
 function updateTimer() {
@@ -1978,6 +1982,10 @@ function moveInRack(tileId, beforeId) {
 }
 
 function recallAll() {
+  // Mot écrit au curseur : le curseur revient sur sa première case, pour le récrire. Lettres
+  // posées autrement : plus de curseur, on peut de nouveau choisir une lettre puis une case.
+  const start = state.cursor && state.pending.find((p) => p.tileId === state.typed[0]);
+  state.cursor = start ? { ...state.cursor, row: start.row, col: start.col } : null;
   state.pending = [];
   state.typed = [];
   state.preview = null;

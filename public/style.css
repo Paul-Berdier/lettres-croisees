@@ -1027,7 +1027,7 @@ textarea {
   margin: 0 auto;
 }
 
-/* Hauteur fixe : le bouton « Passer son tour » d'un absent y tient sans rien pousser. */
+/* Hauteur fixe : le bouton « Passer le tour » d'un absent y tient sans rien pousser. */
 .turn {
   display: flex;
   align-items: center;
@@ -1055,7 +1055,7 @@ textarea {
   color: var(--muted);
 }
 
-/* « Passer son tour » d'un absent : dans la ligne du tour, qui garde sa hauteur. */
+/* « Passer le tour » d'un absent : dans la ligne du tour, qui garde sa hauteur. */
 .turn__skip {
   min-height: 32px;
   padding: 2px 10px;
