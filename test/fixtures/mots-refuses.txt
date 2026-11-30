@@ -1,0 +1,102 @@
+# Mots qui doivent rester refusés (test/dictionary-corpus.test.js).
+# Un mot par ligne, accents facultatifs ; « # » commence un commentaire.
+# HOUSE, PEOPLE et WATER ne sont pas ici : les dictionnaires usuels les donnent
+# comme noms communs français (musique house, presse people, les waters).
+
+# Mots anglais non francisés
+and
+with
+you
+yes
+because
+should
+which
+would
+could
+their
+there
+when
+what
+where
+
+# Formes fautives
+mangeer
+chevals
+bijous
+prendu
+venirai
+mourirai
+courirai
+cheveus
+genous
+finissai
+allerons
+mangearent
+
+# Sigles
+sncf
+tgv
+rer
+hlm
+pdg
+dvd
+tva
+onu
+otan
+vtt
+bcbg
+
+# Unités
+kg
+km
+cm
+mm
+ml
+cl
+dl
+hl
+mg
+ms
+ns
+kw
+kwh
+mhz
+ghz
+hz
+mn
+
+# Abréviations
+etc
+ph
+min
+dep
+eme
+div
+var
+cf
+ibid
+apr
+env
+
+# Noms propres sans homographe commun
+france
+europe
+afrique
+allemagne
+espagne
+italie
+belgique
+québec
+marseille
+toulouse
+lyon
+normandie
+bretagne
+google
+facebook
+microsoft
+renault
+peugeot
+dupont
+michel
+nicolas
