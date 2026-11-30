@@ -1,6 +1,8 @@
 /* global io */
 // Lettres croisées : interface du jeu (sans framework).
 
+import { rankPlayers, gameHighlights } from './ranking.js';
+
 const SESSION_KEY = 'lc:session';
 const PLACES_KEY = 'lc:places';
 const NAME_KEY = 'lc:name';
@@ -11,6 +13,20 @@ const PREMIUM_LABELS = {
   MD: ['mot', '×2'],
   MT: ['mot', '×3'],
 };
+
+/** Initiale affichée à la place du mot « lettre » ou « mot » sur les petits plateaux. */
+const PREMIUM_KINDS = { LD: 'L', LT: 'L', MD: 'M', MT: 'M' };
+
+const BOARD_HELP =
+  'Flèches pour choisir une case, lettres pour écrire, Espace pour changer de sens, Entrée pour jouer, Échap pour tout reprendre.';
+
+const KEYBOARD_HINT = 'Au clavier : allez sur le plateau avec Tab, choisissez une case avec les flèches, puis tapez votre mot.';
+
+const TABS = [
+  ['history', 'Coups'],
+  ['chat', 'Discussion'],
+  ['unseen', 'Lettres'],
+];
 
 const state = {
   config: null,
@@ -187,9 +203,11 @@ function onState(view) {
     resetMoveState();
     state.rackOrder = [];
     state.endDismissed = false;
+    timerWarning = { turn: null, last: null, minute: false, seconds: false };
     if (startedNow) state.lastHistoryN = null;
   }
   const wasMyTurn = isMyTurn();
+  const endedNow = view.game?.status === 'ended' && previous?.game?.status === 'playing';
   state.room = view;
 
   const lastChat = view.chat.at(-1);
@@ -203,6 +221,7 @@ function onState(view) {
 
   document.title = isMyTurn() ? '(À vous) Lettres croisées' : 'Lettres croisées';
   render();
+  if (endedNow) announce(`Partie terminée. ${endTitle(view, view.game)}`);
   if (state.freshCells.size) setTimeout(() => (state.freshCells = new Set()), 450);
 }
 
@@ -272,7 +291,33 @@ function describeEntry(entry) {
 
 // ---------- Rendu ----------
 
+// L'accueil et le salon d'attente sont réécrits en entier (ils sont petits). La partie est
+// découpée en régions (data-region) : seules celles dont le HTML a changé sont remplacées, et
+// le plateau case par case. Le focus, les champs, le défilement et l'élément #board survivent
+// ainsi aux mises à jour envoyées par le serveur.
+
 let renderDeferred = false;
+let rendering = false;
+let renderAgain = false;
+/** Vue affichée dans #app : 'loading', 'connecting', 'home', 'lobby' ou 'game'. */
+let lastKind = null;
+/** Dernier HTML écrit dans chaque région de la partie. */
+const regionCache = new Map();
+/** Dernier HTML de chaque case du plateau (ligne par ligne). */
+let boardCache = [];
+/** Clé de l'élément à focaliser au lieu de celui qui avait le focus (onglets au clavier). */
+let focusOverride = null;
+/** Vrai pendant un focus posé par le code (et non par Tab ou un clic). */
+let restoringFocus = false;
+let endHtml = '';
+
+function viewKind() {
+  if (!state.config) return 'loading';
+  if (!state.room && (state.resuming || state.session)) return 'connecting';
+  if (!state.room) return 'home';
+  if (state.room.status === 'lobby') return 'lobby';
+  return 'game';
+}
 
 function render() {
   if (drag) {
@@ -280,22 +325,178 @@ function render() {
     return;
   }
   renderDeferred = false;
-  const app = $('#app');
-  const snapshot = captureUi(app);
-  let html;
-  if (!state.config) html = '<p class="loading">Chargement…</p>';
-  else if (!state.room && (state.resuming || state.session)) html = '<p class="loading">Connexion au salon…</p>';
-  else if (!state.room) html = homeView();
-  else if (state.room.status === 'lobby') html = lobbyView(state.room);
-  else html = gameView(state.room);
-  app.innerHTML = html;
-  restoreUi(app, snapshot);
+  // Un focus posé pendant le rendu peut en demander un autre : il passe juste après.
+  if (rendering) {
+    renderAgain = true;
+    return;
+  }
+  rendering = true;
+  try {
+    do {
+      renderAgain = false;
+      renderView();
+    } while (renderAgain);
+  } finally {
+    rendering = false;
+    focusOverride = null;
+  }
   renderBanner();
   updateTimer();
 }
 
+function renderView() {
+  const app = $('#app');
+  const kind = viewKind();
+  if (kind === 'game' && lastKind === 'game' && app.querySelector('.game')) {
+    patchGame(app, gameRegions(state.room));
+  } else {
+    const snapshot = captureUi(app);
+    regionCache.clear();
+    boardCache = [];
+    let html;
+    if (kind === 'loading') html = '<p class="loading">Chargement…</p>';
+    else if (kind === 'connecting') html = '<p class="loading">Connexion au salon…</p>';
+    else if (kind === 'home') html = homeView();
+    else if (kind === 'lobby') html = lobbyView(state.room);
+    else {
+      const regions = gameRegions(state.room);
+      html = gameSkeleton(regions);
+      for (const name of ['heading', 'topbar', 'dock', 'scores', 'tabs']) regionCache.set(name, regions[name]);
+      boardCache = regions.board;
+    }
+    app.innerHTML = html;
+    lastKind = kind;
+    restoreUi(app, snapshot);
+  }
+  syncBoardCursor();
+  renderEnd(kind);
+}
+
+function patchGame(app, regions) {
+  for (const name of ['heading', 'topbar', 'scores', 'tabs']) {
+    const html = regions[name];
+    if (regionCache.get(name) === html) continue;
+    replaceContent(app.querySelector(`[data-region="${name}"]`), html);
+    regionCache.set(name, html);
+  }
+  patchDock(app.querySelector('[data-region="dock"]'), regions.dock);
+  patchBoard(regions.board);
+}
+
+function replaceContent(el, html) {
+  const snapshot = captureUi(el);
+  el.innerHTML = html;
+  restoreUi(el, snapshot);
+}
+
+function replaceElement(el, html) {
+  const parent = el.parentElement;
+  const index = [...parent.children].indexOf(el);
+  const snapshot = captureUi(el);
+  el.outerHTML = html;
+  restoreUi(parent.children[index], snapshot);
+}
+
+/** Le bandeau du joueur : chaque partie (tour, chevalet, aperçu, actions) est comparée à part. */
+function patchDock(el, dock) {
+  const cached = regionCache.get('dock');
+  regionCache.set('dock', dock);
+  const wrapper = el.firstElementChild;
+  const sameShape =
+    Array.isArray(dock) &&
+    Array.isArray(cached) &&
+    cached.length === dock.length &&
+    wrapper?.classList.contains('dock') &&
+    wrapper.children.length === dock.length;
+  if (!sameShape) {
+    if (dock !== cached) replaceContent(el, dockHtml(dock));
+    return;
+  }
+  dock.forEach((html, i) => {
+    if (html !== cached[i]) replaceElement(wrapper.children[i], html);
+  });
+}
+
+function patchBoard(cells) {
+  const board = $('#board');
+  const size = state.config.boardSize;
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i] === boardCache[i]) continue;
+    board.children[Math.floor(i / size)].children[i % size].outerHTML = cells[i];
+  }
+  boardCache = cells;
+}
+
+/** Le curseur est annoncé par aria-activedescendant : #board garde le focus. */
+function syncBoardCursor() {
+  const board = $('#board');
+  if (!board) return;
+  const c = state.cursor;
+  const id = c ? `cell-${c.row}-${c.col}` : null;
+  if (id && board.getAttribute('aria-activedescendant') !== id) board.setAttribute('aria-activedescendant', id);
+  else if (!id && board.hasAttribute('aria-activedescendant')) board.removeAttribute('aria-activedescendant');
+}
+
+// Focus : chaque élément focalisable a une clé stable (id, lettre, action), retrouvée après
+// le remplacement d'une région.
+
+function focusKeyOf(el) {
+  if (!el || el === document.body || !el.dataset) return null;
+  if (el.id) return `#${el.id}`;
+  if (el.dataset.tileId) return `tile:${el.dataset.tileId}`;
+  if (el.dataset.action) return `action:${el.dataset.action}:${el.dataset.tab ?? el.dataset.code ?? ''}`;
+  return null;
+}
+
+function selectorOf(key) {
+  if (key.startsWith('#')) return `#${CSS.escape(key.slice(1))}`;
+  if (key.startsWith('tile:')) return `[data-tile-id="${CSS.escape(key.slice(5))}"]`;
+  const match = /^action:([^:]*):(.*)$/.exec(key);
+  if (!match) return null;
+  const [, action, extra] = match;
+  const base = `[data-action="${CSS.escape(action)}"]`;
+  return extra ? `${base}:is([data-tab="${CSS.escape(extra)}"], [data-code="${CSS.escape(extra)}"])` : base;
+}
+
+function findFocusable(root, key) {
+  const selector = key && selectorOf(key);
+  if (!root || !selector) return null;
+  const el = root.matches?.(selector) ? root : root.querySelector(selector);
+  if (!el || el.disabled || el.closest('[hidden], [inert]')) return null;
+  return el;
+}
+
+/** Focus posé par le code : sans défilement, et sans placer le curseur du plateau. */
+function focusQuietly(el) {
+  if (!el) return;
+  restoringFocus = true;
+  try {
+    el.focus({ preventScroll: true });
+  } finally {
+    restoringFocus = false;
+  }
+}
+
+/** L'élément focalisé a disparu : le plateau, sinon la première action, sinon le titre. */
+function focusFallback() {
+  const app = $('#app');
+  const target =
+    app.querySelector('#board') ??
+    [...app.querySelectorAll('.actions .btn')].find((btn) => !btn.disabled) ??
+    app.querySelector('h1[tabindex="-1"], h2[tabindex="-1"]');
+  focusQuietly(target);
+}
+
+/**
+ * Le focus est perdu : sur la page elle-même, ou encore dans une boîte qui vient de se fermer
+ * (le navigateur ne le retire qu'au rendu suivant).
+ */
+const focusLost = (closed = null) =>
+  !document.activeElement || document.activeElement === document.body || Boolean(closed?.contains(document.activeElement));
+
 function captureUi(root) {
   const active = document.activeElement;
+  const hadFocus = Boolean(active && active !== document.body && root.contains(active));
   const inputs = {};
   for (const el of root.querySelectorAll('input[id], select[id]')) inputs[el.id] = el.value;
   const scrolls = {};
@@ -306,15 +507,15 @@ function captureUi(root) {
     };
   }
   return {
-    activeId: active && root.contains(active) ? active.id || null : null,
-    activeTile: active?.dataset?.tileId ?? null,
-    selection: active?.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null,
+    hadFocus,
+    focusKey: hadFocus ? focusKeyOf(active) : null,
+    selection: hadFocus && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null,
     inputs,
     scrolls,
   };
 }
 
-function restoreUi(root, snap) {
+function restoreUi(root, snap, fallback = focusFallback) {
   for (const [id, value] of Object.entries(snap.inputs)) {
     const el = root.querySelector(`#${CSS.escape(id)}`);
     if (el && el.dataset.keep !== 'false') el.value = value;
@@ -324,19 +525,36 @@ function restoreUi(root, snap) {
     if (el.dataset.stick === 'bottom' && (!s || s.atBottom)) el.scrollTop = el.scrollHeight;
     else if (s) el.scrollTop = s.top;
   }
-  let target = null;
-  if (snap.activeId) target = root.querySelector(`#${CSS.escape(snap.activeId)}`);
-  else if (snap.activeTile) target = root.querySelector(`[data-tile-id="${CSS.escape(snap.activeTile)}"]`);
-  if (target) {
-    target.focus({ preventScroll: true });
-    if (snap.selection && typeof target.setSelectionRange === 'function') {
-      try {
-        target.setSelectionRange(...snap.selection);
-      } catch {
-        /* champ sans sélection */
-      }
+  // Seulement si le focus était dans ce qui vient d'être remplacé, et qu'il s'est perdu.
+  if (!snap.hadFocus || !focusLost()) return;
+  const target = findFocusable(root, focusOverride ?? snap.focusKey);
+  if (target) focusQuietly(target);
+  if (!target || document.activeElement !== target) {
+    fallback();
+    return;
+  }
+  if (snap.selection && typeof target.setSelectionRange === 'function') {
+    try {
+      target.setSelectionRange(...snap.selection);
+    } catch {
+      /* champ sans sélection */
     }
   }
+}
+
+// Annonces pour les lecteurs d'écran : une seule zone, créée une fois pour toutes (index.html).
+// On la vide puis on la remplit à l'image suivante, pour qu'un même texte soit relu.
+
+let announceFrame = 0;
+
+function announce(text) {
+  const box = $('#sr-status');
+  if (!box || !text) return;
+  cancelAnimationFrame(announceFrame);
+  box.textContent = '';
+  announceFrame = requestAnimationFrame(() => {
+    box.textContent = text;
+  });
 }
 
 function renderBanner() {
@@ -387,7 +605,7 @@ function homeView() {
     .join('');
   return `
   <main class="home">
-    <h1>${plaque()}</h1>
+    <h1 tabindex="-1">${plaque()}</h1>
     <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français.</p>
     ${resume}
     <form class="home__form card" id="home-form" novalidate>
@@ -427,10 +645,11 @@ function lobbyView(room) {
   const seats = Array.from({ length: 4 }, (_, i) => {
     const p = room.players[i];
     if (!p) return `<li class="empty-seat">Place libre</li>`;
-    return `<li><span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}"></span>
+    return `<li><span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
       <span>${esc(p.name)}</span>
       ${p.id === room.hostId ? '<span class="tag">hôte</span>' : ''}
-      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}</li>`;
+      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}
+      <span class="sr-only">, ${p.connected ? 'en ligne' : 'hors ligne'}</span></li>`;
   }).join('');
   const options = state.config.turnDurations
     .map((s) => `<option value="${s}" ${s === room.settings.turnSeconds ? 'selected' : ''}>${durationLabel(s)}</option>`)
@@ -444,8 +663,9 @@ function lobbyView(room) {
   <main class="lobby">
     <section class="lobby__main card">
       <div class="invite">
-        <h1>Salon d’attente</h1>
-        <div class="code-tiles" aria-label="Code du salon : ${esc(room.code.split('').join(' '))}">
+        <h1 tabindex="-1">Salon d’attente</h1>
+        <div class="code-tiles">
+          <span class="sr-only">Code du salon : ${esc(room.code.split('').join(' '))}</span>
           ${[...room.code].map((ch) => tileHtml(ch, { classes: '', attrs: 'aria-hidden="true"' })).join('')}
         </div>
         <p>Envoyez ce code ou le lien d’invitation aux autres joueurs (4 au maximum).</p>
@@ -475,7 +695,7 @@ function lobbyView(room) {
       </div>
     </section>
     <section class="card tabs">
-      <div class="tabs__list"><span class="tabs__tab" aria-selected="true">Discussion</span></div>
+      <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
       <div class="tabs__panel">${chatView(room)}</div>
     </section>
   </main>`;
@@ -483,12 +703,45 @@ function lobbyView(room) {
 
 // Partie
 
-function gameView(room) {
+/**
+ * La partie, région par région. Chaque valeur ne dépend que de l'état : deux chaînes égales
+ * donnent le même affichage. `board` est la liste des 225 cases, `dock` celle des parties du
+ * bandeau du joueur (ou un simple message pour un spectateur).
+ */
+function gameRegions(room) {
   const g = room.game;
   const mine = g.players.find((p) => p.id === room.you);
   const canAct = Boolean(mine && !mine.resigned && g.status === 'playing');
+  return {
+    heading: esc(`${g.status === 'ended' ? 'Partie terminée' : 'Partie en cours'}, salon ${room.code}`),
+    topbar: topbarView(room, canAct),
+    board: boardCells(g),
+    dock: dockView(room, g, mine, canAct),
+    scores: scoresView(room, g),
+    tabs: tabsView(room, g),
+  };
+}
+
+function gameSkeleton(regions) {
   return `
-  <header class="topbar">${plaque(true)}
+  <header class="topbar" data-region="topbar">${regions.topbar}</header>
+  <main class="game">
+    <h1 class="sr-only" tabindex="-1" data-region="heading">${regions.heading}</h1>
+    <section class="game__board" data-region="board">
+      <h2 class="sr-only">Plateau</h2>
+      <p class="sr-only" id="board-help">${esc(BOARD_HELP)}</p>
+      <div class="board-frame"><div class="board" id="board" role="grid" tabindex="0" aria-label="Plateau" aria-describedby="board-help">${boardRows(
+        regions.board,
+      )}</div></div>
+    </section>
+    <section class="game__dock" data-region="dock">${dockHtml(regions.dock)}</section>
+    <section class="game__scores card scores" data-region="scores">${regions.scores}</section>
+    <section class="game__tabs card tabs" data-region="tabs">${regions.tabs}</section>
+  </main>`;
+}
+
+function topbarView(room, canAct) {
+  return `${plaque(true)}
     <span class="topbar__room">Salon <strong>${esc(room.code)}</strong></span>
     <span class="topbar__spacer"></span>
     <button class="btn btn--quiet" data-action="rules">Règles</button>
@@ -496,24 +749,27 @@ function gameView(room) {
       canAct
         ? '<button class="btn btn--quiet btn--danger" data-action="resign">Abandonner</button>'
         : '<button class="btn btn--quiet" data-action="leave">Quitter le salon</button>'
-    }
-  </header>
-  <main class="game">
-    <section class="game__board" aria-label="Plateau">${boardView(g)}</section>
-    <section class="game__dock">${dockView(room, g, mine, canAct)}</section>
-    <section class="game__scores card scores">${scoresView(room, g)}</section>
-    <section class="game__tabs card tabs">${tabsView(room, g)}</section>
-  </main>
-  ${g.status === 'ended' && !state.endDismissed ? endView(room, g) : ''}`;
+    }`;
 }
 
-function boardView(g) {
+/** Les lignes du plateau ne portent que la sémantique (display: contents en CSS). */
+function boardRows(cells) {
+  const size = state.config.boardSize;
+  let html = '';
+  for (let r = 0; r < size; r++) {
+    // Un nom court : sinon la ligne prendrait pour nom ceux de ses 15 cases.
+    html += `<div class="board__row" role="row" aria-label="Ligne ${r + 1}">${cells.slice(r * size, (r + 1) * size).join('')}</div>`;
+  }
+  return html;
+}
+
+function boardCells(g) {
   const size = state.config.boardSize;
   const center = state.config.center;
   const pending = new Map(state.pending.map((p) => [`${p.row},${p.col}`, p]));
   const last = new Set(g.lastMove.map(({ row, col }) => `${row},${col}`));
   const rack = new Map(g.rack.map((t) => [t.id, t]));
-  let cells = '';
+  const cells = [];
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       const key = `${r},${c}`;
@@ -530,7 +786,7 @@ function boardView(g) {
       if (placed) {
         const extra = [last.has(key) ? 'tile--last' : '', state.freshCells.has(key) ? 'tile--fresh' : ''].join(' ');
         inner = tileHtml(placed.letter, { blank: placed.blank, classes: extra });
-        label += `, ${placed.letter}${placed.blank ? ' (joker)' : ''}`;
+        label += `, ${placed.letter}${placed.blank ? ' (joker)' : ''}${last.has(key) ? ', dernier coup' : ''}`;
       } else if (pend) {
         const blank = rack.get(pend.tileId)?.letter === '?';
         inner = tileHtml(pend.letter, {
@@ -538,19 +794,24 @@ function boardView(g) {
           classes: 'tile--pending',
           attrs: `data-tile-id="${esc(pend.tileId)}" data-drag="board"`,
         });
-        label += `, ${pend.letter} posé ce tour`;
+        label += `, ${pend.letter}${blank ? ' (joker)' : ''} posé ce tour`;
       } else if (isCenter) {
         inner = '<span class="cell__star" aria-hidden="true">★</span>';
         label += ', case départ, mot compte double';
       } else if (premium) {
         const [kind, factor] = PREMIUM_LABELS[premium];
-        inner = `<span class="cell__label" aria-hidden="true"><small>${kind}</small>${factor}</span>`;
+        inner = `<span class="cell__label" data-kind="${PREMIUM_KINDS[premium]}" aria-hidden="true"><small>${kind}</small>${factor}</span>`;
         label += `, ${kind} ${factor.replace('×', 'fois ')}`;
       }
-      cells += `<div class="${classes.join(' ')}" data-row="${r}" data-col="${c}" role="gridcell" aria-label="${esc(label)}">${inner}</div>`;
+      if (cursor) label += state.cursor.horizontal ? ', curseur vers la droite' : ', curseur vers le bas';
+      cells.push(
+        `<div class="${classes.join(' ')}" id="cell-${r}-${c}" data-row="${r}" data-col="${c}" role="gridcell" aria-label="${esc(
+          label,
+        )}">${inner}</div>`,
+      );
     }
   }
-  return `<div class="board-frame"><div class="board" id="board" role="grid" tabindex="0" aria-label="Plateau de jeu. Flèches pour se déplacer, lettres pour écrire.">${cells}</div></div>`;
+  return cells;
 }
 
 function previewView(g, canAct) {
@@ -562,7 +823,7 @@ function previewView(g, canAct) {
   if (state.pending.length === 0) {
     return `<p class="preview">${
       isMyTurn()
-        ? 'Glissez vos lettres sur le plateau, ou touchez une lettre puis une case.<span class="kbd-hint"> Au clavier : cliquez une case et tapez.</span>'
+        ? `Glissez vos lettres sur le plateau, ou touchez une lettre puis une case.<span class="kbd-hint"> ${KEYBOARD_HINT}</span>`
         : 'Vous pouvez préparer votre coup en attendant votre tour.'
     }</p>`;
   }
@@ -583,6 +844,22 @@ function previewView(g, canAct) {
     return `<p class="preview preview--bad">${esc(p.error)}</p>`;
   }
   return `<p class="preview">${esc(p.error)}</p>`;
+}
+
+/** Le résultat de l'aperçu en texte simple, tel qu'il s'affiche (pour les lecteurs d'écran). */
+function previewText(p) {
+  if (!p) return '';
+  if (p.valid) {
+    const single = p.words.length === 1 && !p.bingo;
+    const words = p.words.map((w) => (single ? w.word : `${w.word} ${w.score}`)).join(', ');
+    return `${words}${p.bingo ? ', bonus 7 lettres +50' : ''} : ${p.score} ${plural(p.score, 'point', 'points')}`;
+  }
+  return p.error ?? '';
+}
+
+/** Le bandeau : une chaîne (message) ou la liste de ses parties, un élément chacune. */
+function dockHtml(dock) {
+  return Array.isArray(dock) ? `<div class="dock">${dock.join('')}</div>` : dock;
 }
 
 function dockView(room, g, mine, canAct) {
@@ -611,7 +888,8 @@ function dockView(room, g, mine, canAct) {
     })
     .join('');
 
-  let turn = '';
+  // Toujours un élément par partie (masqué au besoin), pour comparer les parties une à une.
+  let turn = '<div class="turn" hidden></div>';
   if (g.status === 'playing') {
     turn = myTurn
       ? `<div class="turn turn--mine"><span class="turn__who">À vous de jouer</span><span class="timer" id="turn-timer"></span></div>`
@@ -641,12 +919,13 @@ function dockView(room, g, mine, canAct) {
       }</button>`;
   }
 
-  return `<div class="dock">
-    ${turn}
-    <div class="rack" id="rack" aria-label="Votre chevalet">${rack}</div>
-    <div aria-live="polite">${previewView(g, canAct)}</div>
-    <div class="actions">${actions}</div>
-  </div>`;
+  return [
+    '<h2 class="sr-only">Votre chevalet</h2>',
+    turn,
+    `<div class="rack" id="rack" role="group" aria-label="Votre chevalet">${rack}</div>`,
+    `<div class="dock__preview">${previewView(g, canAct)}</div>`,
+    `<div class="actions">${actions}</div>`,
+  ];
 }
 
 function scoresView(room, g) {
@@ -655,11 +934,21 @@ function scoresView(room, g) {
     .map((p) => {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const classes = [p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : ''].join(' ');
+      const summary = [
+        `${p.score} ${plural(p.score, 'point', 'points')}`,
+        p.resigned ? '' : `${p.rackCount} ${plural(p.rackCount, 'lettre', 'lettres')} sur le chevalet`,
+        online ? 'en ligne' : 'hors ligne',
+        p.id === current ? 'à son tour de jouer' : '',
+        p.resigned ? 'a abandonné' : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
       return `<li class="${classes}">
-        <span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}"></span>
+        <span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
         <span class="carnet__name">${esc(p.name)}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
-        <span class="carnet__rack" title="Lettres sur le chevalet">${p.resigned ? 'abandon' : `${p.rackCount} l.`}</span>
-        <span class="carnet__pts">${p.score}</span>
+        <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : `${p.rackCount} l.`}</span>
+        <span class="carnet__pts" aria-hidden="true">${p.score}</span>
+        <span class="sr-only">${esc(summary)}</span>
       </li>`;
     })
     .join('');
@@ -691,24 +980,29 @@ function scoresView(room, g) {
 }
 
 function tabsView(room, g) {
-  const tabs = [
-    ['history', 'Coups'],
-    ['chat', 'Discussion'],
-    ['unseen', 'Lettres'],
-  ];
-  const list = tabs
-    .map(
-      ([id, label]) =>
-        `<button class="tabs__tab" role="tab" data-action="tab" data-tab="${id}" aria-selected="${state.tab === id}">${label}${
-          id === 'chat' && state.unread ? `<span class="badge">${state.unread}</span>` : ''
-        }</button>`,
-    )
-    .join('');
+  // Onglets à focus mobile : seul l'onglet choisi est dans l'ordre de tabulation, les flèches
+  // passent d'un onglet à l'autre.
+  const list = TABS.map(([id, label]) => {
+    const selected = state.tab === id;
+    const badge =
+      id === 'chat' && state.unread
+        ? `<span class="badge" aria-hidden="true">${state.unread}</span><span class="sr-only">, ${state.unread} ${plural(
+            state.unread,
+            'nouveau message',
+            'nouveaux messages',
+          )}</span>`
+        : '';
+    return `<button class="tabs__tab" type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" data-action="tab" data-tab="${id}" aria-selected="${selected}" tabindex="${
+      selected ? 0 : -1
+    }">${label}${badge}</button>`;
+  }).join('');
   let panel = '';
   if (state.tab === 'history') panel = historyView(g);
   else if (state.tab === 'chat') panel = chatView(room);
   else panel = unseenView(g);
-  return `<div class="tabs__list" role="tablist">${list}</div><div class="tabs__panel" role="tabpanel" data-scroll="tab-${state.tab}">${panel}</div>`;
+  // Sans champ à l'intérieur, le panneau reçoit lui-même le focus (pour le faire défiler).
+  const focusable = state.tab === 'chat' ? '' : ' tabindex="0"';
+  return `<div class="tabs__list" role="tablist" aria-label="Informations de la partie">${list}</div><div class="tabs__panel" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}"${focusable} data-scroll="tab-${state.tab}">${panel}</div>`;
 }
 
 function historyView(g) {
@@ -769,43 +1063,78 @@ function unseenView(g) {
   return `<p class="empty unseen__intro">${total} ${plural(total, 'lettre', 'lettres')} encore en jeu, dans le sac ou chez vos adversaires.</p><div class="unseen">${items}</div>`;
 }
 
-function endView(room, g) {
-  const ranking = [...g.players].sort((a, b) => b.score - a.score);
+function endTitle(room, g) {
   const winners = g.end?.winnerIds ?? [];
-  const iWon = winners.includes(room.you);
-  let title;
-  if (winners.length > 1) title = `Égalité entre ${winners.map(playerName).join(' et ')}`;
-  else if (iWon) title = 'Vous avez gagné !';
-  else title = `Victoire ${ofName(playerName(winners[0]))}`;
+  if (winners.length > 1) return `Égalité entre ${listWords(winners.map(playerName))}`;
+  if (winners.includes(room.you)) return 'Vous avez gagné !';
+  return `Victoire ${ofName(playerName(winners[0]))}`;
+}
+
+/** « A », « A et B », « A, B et C ». */
+function listWords(words) {
+  if (words.length <= 1) return words.join('');
+  return `${words.slice(0, -1).join(', ')} et ${words.at(-1)}`;
+}
+
+function highlightsView(g, { perPlayer, topMove, longestWord }) {
+  const lines = [];
+  if (topMove) {
+    lines.push(
+      `Meilleur coup : ${playerName(topMove.playerId)}, ${listWords(topMove.words)}, ${topMove.score} ${plural(
+        topMove.score,
+        'point',
+        'points',
+      )}${topMove.turn ? ` (tour ${topMove.turn})` : ''}`,
+    );
+  }
+  const bingos = g.players
+    .filter((p) => perPlayer[p.id]?.bingos > 0)
+    .sort((a, b) => perPlayer[b.id].bingos - perPlayer[a.id].bingos)
+    .map((p) => `${p.name} ×${perPlayer[p.id].bingos}`);
+  if (bingos.length) lines.push(`7 lettres : ${bingos.join(', ')}`);
+  if (longestWord) lines.push(`Mot le plus long : ${longestWord.word} (${playerName(longestWord.playerId)})`);
+  if (!lines.length) return '';
+  return `<section class="highlights" aria-labelledby="highlights-title">
+      <h3 id="highlights-title">Faits marquants</h3>
+      <ul>${lines.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>
+    </section>`;
+}
+
+function endView(room, g) {
+  const winners = g.end?.winnerIds ?? [];
+  const highlights = gameHighlights(g.history, g.players);
+  const { perPlayer } = highlights;
   const reasons = {
     out: `${playerName(g.end?.finisherId)} a posé toutes ses lettres.`,
     blocked: 'Plus personne ne pouvait jouer : chaque joueur a passé ou échangé deux fois de suite.',
     resign: 'Il ne reste qu’un seul joueur en lice.',
   };
-  let position = 0;
-  let previousScore = null;
-  const rows = ranking
-    .map((p, i) => {
-      if (p.score !== previousScore) position = i + 1;
-      previousScore = p.score;
+  const rows = rankPlayers(g.players, winners)
+    .map((p) => {
       let detail = '';
       if (p.resigned) detail = 'a abandonné';
       else if (p.endAdjustment > 0) detail = `+${p.endAdjustment} : lettres restantes des adversaires`;
       else if (p.endAdjustment < 0) detail = `${p.endAdjustment} : lettres restantes (${(p.rack ?? []).map((l) => (l === '?' ? 'joker' : l)).join(' ')})`;
-      return `<li class="${winners.includes(p.id) ? 'is-winner' : ''}">
-        <span class="ranking__pos">${position}</span>
+      const stats = perPlayer[p.id];
+      const statsLine = stats?.moves
+        ? `${stats.moves} ${plural(stats.moves, 'coup', 'coups')} · ${stats.average} ${plural(stats.average, 'point', 'points')} en moyenne`
+        : '';
+      const classes = [winners.includes(p.id) && !p.resigned ? 'is-winner' : '', p.resigned ? 'is-out' : ''].join(' ');
+      return `<li class="${classes}">
+        <span class="ranking__pos">${p.position ?? '<span aria-hidden="true">—</span>'}</span>
         <span class="ranking__name">${esc(p.name)}${p.id === room.you ? ' (vous)' : ''}</span>
-        <span class="ranking__pts">${p.score}</span>
+        <span class="ranking__pts">${p.score}<span class="sr-only"> ${plural(p.score, 'point', 'points')}</span></span>
         ${detail ? `<span class="ranking__detail">${esc(detail)}</span>` : ''}
+        ${statsLine ? `<span class="ranking__detail ranking__stats">${esc(statsLine)}</span>` : ''}
       </li>`;
     })
     .join('');
   const isHost = room.hostId === room.you;
-  return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
-    <div class="end card">
-      <h2 id="end-title">${esc(title)}</h2>
+  return `<div class="end">
+      <h2 id="end-title" tabindex="-1">${esc(endTitle(room, g))}</h2>
       <p class="end__reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
       <ol class="ranking">${rows}</ol>
+      ${highlightsView(g, highlights)}
       <div class="end__actions">
         ${
           isHost
@@ -815,8 +1144,53 @@ function endView(room, g) {
         <button class="btn" data-action="hide-end">Voir le plateau</button>
         <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
       </div>
-    </div>
-  </div>`;
+    </div>`;
+}
+
+/** La fin de partie s'affiche dans une vraie boîte de dialogue (#end-dialog, index.html). */
+function renderEnd(kind) {
+  const dialog = $('#end-dialog');
+  if (!dialog) return;
+  const room = state.room;
+  const g = room?.game;
+  const show = kind === 'game' && g?.status === 'ended' && !state.endDismissed;
+  if (!show) {
+    endHtml = '';
+    if (dialog.open) {
+      // Retour au salon, nouvelle partie ou départ : le focus passe à la nouvelle vue.
+      const hadFocus = dialog.contains(document.activeElement);
+      dialog.close();
+      if (hadFocus && focusLost(dialog)) focusFallback();
+    }
+    return;
+  }
+  const html = endView(room, g);
+  if (html !== endHtml) {
+    const snapshot = captureUi(dialog);
+    dialog.innerHTML = html;
+    endHtml = html;
+    restoreUi(dialog, snapshot, () => focusQuietly($('#end-title')));
+  }
+  if (!dialog.open) {
+    // Une autre boîte (règles, joker, confirmation) n'a plus lieu d'être : la partie est finie.
+    if ($('#dialog').open) $('#dialog').close();
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    focusQuietly($('#end-title'));
+  }
+}
+
+function onEndClose() {
+  const g = game();
+  if (viewKind() === 'game' && g?.status === 'ended' && !state.endDismissed) {
+    // Échap ou « Voir le plateau » : on garde un bouton pour revenir aux résultats.
+    state.endDismissed = true;
+    render();
+    focusQuietly($('[data-action="show-end"]'));
+  } else if (focusLost($('#end-dialog'))) {
+    // Fermée parce que le salon a changé de vue (retour au salon, départ).
+    focusFallback();
+  }
 }
 
 // ---------- Chronomètre ----------
@@ -853,6 +1227,24 @@ function updateTimer() {
   const s = String(remaining % 60).padStart(2, '0');
   el.textContent = `${m}:${s}`;
   el.classList.toggle('timer--low', remaining <= 15);
+  if (isMyTurn()) warnTimer(game().turn, remaining);
+}
+
+let timerWarning = { turn: null, last: null, minute: false, seconds: false };
+
+/** Annonce le passage sous une minute puis sous 15 secondes, une fois par tour. */
+function warnTimer(turn, remaining) {
+  if (timerWarning.turn !== turn) timerWarning = { turn, last: remaining, minute: false, seconds: false };
+  const { last } = timerWarning;
+  if (!timerWarning.seconds && last > 15 && remaining <= 15) {
+    timerWarning.seconds = true;
+    timerWarning.minute = true;
+    announce('Plus que 15 secondes');
+  } else if (!timerWarning.minute && last > 60 && remaining <= 60) {
+    timerWarning.minute = true;
+    announce('Plus qu’une minute');
+  }
+  timerWarning.last = remaining;
 }
 
 // ---------- Coups en préparation ----------
@@ -906,13 +1298,18 @@ function recallAll() {
   state.pending = [];
   state.typed = [];
   state.preview = null;
+  lastPreviewAnnounced = null;
   render();
 }
+
+/** Dernier aperçu lu aux lecteurs d'écran (on ne relit pas un résultat inchangé). */
+let lastPreviewAnnounced = null;
 
 function schedulePreview() {
   clearTimeout(previewTimer);
   if (state.pending.length === 0) {
     state.preview = null;
+    lastPreviewAnnounced = null;
     return;
   }
   state.preview = null;
@@ -922,6 +1319,11 @@ function schedulePreview() {
     if (seq !== state.previewSeq) return;
     state.preview = res.ok ? res.preview : { valid: false, kind: 'error', error: res.error };
     render();
+    const text = state.pending.length ? previewText(state.preview) : '';
+    if (text && text !== lastPreviewAnnounced) {
+      lastPreviewAnnounced = text;
+      announce(text);
+    }
   }, 160);
 }
 
@@ -937,6 +1339,7 @@ async function playMove() {
     state.typed = [];
     state.cursor = null;
     state.preview = null;
+    lastPreviewAnnounced = null;
     render();
   } else {
     toast(res.error, 'error', 5000);
@@ -945,23 +1348,44 @@ async function playMove() {
 
 // ---------- Boîtes de dialogue ----------
 
+// Chaque modèle de boîte porte un titre <h2 id="dialog-title"> (aria-labelledby de #dialog).
+// À la fermeture, le focus revient à l'élément d'où la boîte a été ouverte, ou à son
+// équivalent s'il a été redessiné entre-temps.
 function openDialog(html, { onClose } = {}) {
   const dialog = $('#dialog');
+  const opener = document.activeElement;
+  const returnKey = opener && $('#app').contains(opener) ? focusKeyOf(opener) : null;
   dialog.innerHTML = html;
   dialog.returnValue = '';
-  dialog.onclose = () => onClose?.(dialog.returnValue);
+  dialog.onclose = async () => {
+    try {
+      await onClose?.(dialog.returnValue);
+    } finally {
+      setTimeout(() => {
+        if (!returnKey || dialog.open || !focusLost(dialog)) return;
+        const target = findFocusable($('#app'), returnKey);
+        if (target) focusQuietly(target);
+        if (!target || document.activeElement !== target) focusFallback();
+      }, 0);
+    }
+  };
   dialog.showModal();
+  const first = dialog.querySelector('[autofocus]');
+  if (first && document.activeElement !== first) first.focus({ preventScroll: true });
+  // Les règles sont longues : on les ouvre en haut, pas au bouton du bas.
+  dialog.scrollTop = 0;
   return dialog;
 }
 
 function confirmDialog(title, text, confirmLabel, { danger = false } = {}) {
+  // Pour une action risquée, Entrée par mégarde doit annuler.
   return new Promise((resolve) => {
     openDialog(
       `<form method="dialog" class="dialog__body">
-        <h2>${esc(title)}</h2><p>${esc(text)}</p>
+        <h2 id="dialog-title" tabindex="-1">${esc(title)}</h2><p>${esc(text)}</p>
         <div class="dialog__actions">
-          <button class="btn" value="cancel">Annuler</button>
-          <button class="btn ${danger ? 'btn--danger' : 'btn--primary'}" value="ok" autofocus>${esc(confirmLabel)}</button>
+          <button class="btn" value="cancel" ${danger ? 'autofocus' : ''}>Annuler</button>
+          <button class="btn ${danger ? 'btn--danger' : 'btn--primary'}" value="ok" ${danger ? '' : 'autofocus'}>${esc(confirmLabel)}</button>
         </div>
       </form>`,
       { onClose: (value) => resolve(value === 'ok') },
@@ -977,7 +1401,7 @@ function pickBlankLetter() {
       .join('');
     const dialog = openDialog(
       `<form method="dialog" class="dialog__body">
-        <h2>Lettre du joker</h2>
+        <h2 id="dialog-title" tabindex="-1">Lettre du joker</h2>
         <p>Choisissez la lettre que représente ce joker. Il vaut zéro point.</p>
         <div class="letters-grid">${letters}</div>
         <div class="dialog__actions"><button class="btn" value="">Annuler</button></div>
@@ -1008,7 +1432,7 @@ function showRules() {
     .map(([v, ls]) => `<span><strong>${v} ${plural(Number(v), 'point', 'points')}</strong> : ${ls.join(' ')}</span>`)
     .join('');
   openDialog(`<form method="dialog" class="dialog__body">
-    <h2>Règles du jeu</h2>
+    <h2 id="dialog-title" tabindex="-1" autofocus>Règles du jeu</h2>
     <div class="rules">
       <p>Chaque joueur a sept lettres sur son chevalet. À son tour, on pose un mot sur le plateau, on échange des lettres, ou on passe.</p>
       <h3>Poser un mot</h3>
@@ -1020,11 +1444,12 @@ function showRules() {
       </ul>
       <h3>Compter les points</h3>
       <div class="legend">
-        <span><i class="sw sw--LD"></i>Lettre compte double</span>
-        <span><i class="sw sw--LT"></i>Lettre compte triple</span>
-        <span><i class="sw sw--MD"></i>Mot compte double (et ★)</span>
-        <span><i class="sw sw--MT"></i>Mot compte triple</span>
+        <span><i class="sw sw--LD" aria-hidden="true">L×2</i>Lettre compte double</span>
+        <span><i class="sw sw--LT" aria-hidden="true">L×3</i>Lettre compte triple</span>
+        <span><i class="sw sw--MD" aria-hidden="true">M×2</i>Mot compte double (et ★)</span>
+        <span><i class="sw sw--MT" aria-hidden="true">M×3</i>Mot compte triple</span>
       </div>
+      <p>Les cases encadrées multiplient le mot. Sur un petit écran, les cases bonus portent ces mêmes codes : L pour lettre, M pour mot.</p>
       <ul>
         <li>Une case bonus ne compte que le tour où une lettre y est posée.</li>
         <li>Poser ses sept lettres d’un coup rapporte 50 points de plus.</li>
@@ -1044,7 +1469,7 @@ function showRules() {
       <h3>Commandes</h3>
       <ul>
         <li>Glissez une lettre sur une case, ou touchez une lettre puis une case. Touchez une lettre posée pour la reprendre.</li>
-        <li>Au clavier : cliquez une case, tapez votre mot. <kbd>Espace</kbd> change de sens, <kbd>Retour arrière</kbd> efface, <kbd>Entrée</kbd> joue, <kbd>Échap</kbd> reprend tout.</li>
+        <li class="kbd-hint">${KEYBOARD_HINT} <kbd>Espace</kbd> change de sens, <kbd>Retour arrière</kbd> efface, <kbd>Entrée</kbd> joue, <kbd>Échap</kbd> reprend tout.</li>
       </ul>
     </div>
     <div class="dialog__actions"><button class="btn btn--primary" value="ok">Fermer</button></div>
@@ -1099,6 +1524,12 @@ const actions = {
     if (!res.ok) toast(res.error, 'error');
   },
   'hide-end'() {
+    // La fermeture de la boîte (comme Échap) fait le reste : voir onEndClose.
+    const dialog = $('#end-dialog');
+    if (dialog.open) {
+      dialog.close();
+      return;
+    }
     state.endDismissed = true;
     render();
   },
@@ -1165,12 +1596,47 @@ const actions = {
     if (!res.ok) toast(res.error, 'error');
   },
   tab(el) {
-    state.tab = el.dataset.tab;
-    if (state.tab === 'chat') state.unread = 0;
-    render();
+    selectTab(el.dataset.tab);
     if (state.tab === 'chat') $('#chat-input')?.focus();
   },
 };
+
+function selectTab(id) {
+  state.tab = id;
+  if (id === 'chat') state.unread = 0;
+  render();
+}
+
+/** Flèches, Début et Fin dans la liste d'onglets : l'onglet voisin est choisi et focalisé. */
+function onTabKey(event, tabEl) {
+  const ids = TABS.map(([id]) => id);
+  const index = ids.indexOf(tabEl.dataset.tab);
+  const next = {
+    ArrowRight: ids[(index + 1) % ids.length],
+    ArrowLeft: ids[(index - 1 + ids.length) % ids.length],
+    Home: ids[0],
+    End: ids.at(-1),
+  }[event.key];
+  if (!next) return false;
+  event.preventDefault();
+  focusOverride = `#tab-${next}`;
+  selectTab(next);
+  const target = $(`#tab-${next}`);
+  if (document.activeElement !== target) focusQuietly(target);
+  return true;
+}
+
+/** Arrivée au clavier sur le plateau sans curseur : il se place sur l'étoile centrale. */
+function onFocusIn(event) {
+  if (event.target.id !== 'board' || restoringFocus || state.cursor || state.exchange) return;
+  const g = game();
+  const mine = g?.players.find((p) => p.id === me());
+  if (!g || g.status !== 'playing' || !mine || mine.resigned) return;
+  if (!event.target.matches(':focus-visible')) return;
+  state.cursor = { row: state.config.center, col: state.config.center, horizontal: true };
+  state.typed = [];
+  render();
+}
 
 function onClick(event) {
   if (Date.now() < suppressClickUntil) return;
@@ -1292,7 +1758,12 @@ function onChange(event) {
 
 function moveCursor(dRow, dCol) {
   const size = state.config.boardSize;
-  const c = state.cursor ?? { row: state.config.center, col: state.config.center, horizontal: true };
+  if (!state.cursor) {
+    // Première flèche : le curseur apparaît sur l'étoile, sans bouger.
+    state.cursor = { row: state.config.center, col: state.config.center, horizontal: dRow === 0 };
+    return;
+  }
+  const c = state.cursor;
   const row = Math.min(size - 1, Math.max(0, c.row + dRow));
   const col = Math.min(size - 1, Math.max(0, c.col + dCol));
   state.cursor = { row, col, horizontal: dCol !== 0 ? true : dRow !== 0 ? false : c.horizontal };
@@ -1357,8 +1828,10 @@ function onKeyDown(event) {
     submitHome(homeField.form, homeIntent(homeField.form));
     return;
   }
+  const tabEl = event.target.closest?.('#app [role="tab"]');
+  if (tabEl && !event.ctrlKey && !event.metaKey && !event.altKey && onTabKey(event, tabEl)) return;
   const g = game();
-  if (!g || g.status !== 'playing' || $('#dialog').open) return;
+  if (!g || g.status !== 'playing' || $('#dialog').open || $('#end-dialog')?.open) return;
   if (event.target.closest('input, textarea, select')) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const mine = g.players.find((p) => p.id === me());
@@ -1380,6 +1853,7 @@ function onKeyDown(event) {
     event.preventDefault();
     state.cursor = { ...state.cursor, horizontal: !state.cursor.horizontal };
     render();
+    announce(state.cursor.horizontal ? 'Sens horizontal' : 'Sens vertical');
   } else if (event.key === 'Backspace' && state.cursor) {
     event.preventDefault();
     backspace();
@@ -1500,6 +1974,10 @@ async function boot() {
   app.addEventListener('submit', onSubmit);
   app.addEventListener('change', onChange);
   app.addEventListener('pointerdown', onPointerDown);
+  app.addEventListener('focusin', onFocusIn);
+  const endDialog = $('#end-dialog');
+  endDialog.addEventListener('click', onClick);
+  endDialog.addEventListener('close', onEndClose);
   document.addEventListener('keydown', onKeyDown);
   setInterval(updateTimer, 500);
 

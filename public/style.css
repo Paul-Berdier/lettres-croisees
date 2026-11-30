@@ -28,7 +28,16 @@
   --primary-ink: var(--chalk);
   --danger: #a8342a;
   --success: #2a6f4f;
-  --focus: #d39a2b;
+  /* Anneau de focus : au moins 3:1 sur le fond de page et sur les cartes. */
+  --focus: #8a5a00;
+  /* Lettre d'un joker sur un jeton en buis (5,5:1). */
+  --blank-ink: #8f2a20;
+  /* Notifications : texte blanc lisible dans les deux thèmes (pas de variante sombre). */
+  --toast-success: #1f5c40;
+  --toast-danger: #a8342a;
+  --tab-line: var(--enamel);
+  /* Curseur du plateau : anneau sombre puis clair, visible sur toutes les cases. */
+  --cursor-dark: #0b1220;
 
   --font-ui: 'Barlow', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Barlow Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
@@ -52,9 +61,15 @@
     --primary: #3a64b3;
     --danger: #e0685c;
     --success: #5fb68c;
+    --focus: #d39a2b;
+    --tab-line: #5f9bd5;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
     color-scheme: dark;
   }
+}
+
+[hidden] {
+  display: none !important;
 }
 
 *,
@@ -203,8 +218,8 @@ textarea {
 .field input:focus,
 .field select:focus,
 .chat__form input:focus {
-  border-color: var(--enamel);
-  outline: 2px solid color-mix(in srgb, var(--enamel) 25%, transparent);
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
   outline-offset: 0;
 }
 
@@ -545,6 +560,17 @@ textarea {
   outline-offset: 4px;
 }
 
+/* Anneaux posés sur le vert du cadre et le bois du chevalet : l'ocre y reste lisible. */
+.board:focus-visible,
+.rack :focus-visible {
+  outline-color: var(--ocre);
+}
+
+/* Les lignes ne servent qu'aux lecteurs d'écran : les cases restent placées par la grille. */
+.board__row {
+  display: contents;
+}
+
 .cell {
   position: relative;
   aspect-ratio: 1;
@@ -589,6 +615,34 @@ textarea {
   color: #2a1d05;
 }
 
+.cell--LD .cell__label {
+  color: #0f2240;
+}
+
+/* Sur un petit plateau, « lettre ×2 » devient « L×2 » : plus court, donc plus grand. */
+@container (max-width: 560px) {
+  .cell__label {
+    display: block;
+    white-space: nowrap;
+    font-size: calc(100cqw / 15 * 0.46);
+    letter-spacing: -0.02em;
+  }
+
+  .cell__label small {
+    display: none;
+  }
+
+  .cell__label::before {
+    content: attr(data-kind);
+  }
+}
+
+/* Les cases qui multiplient le mot sont encadrées : on les distingue sans la couleur. */
+.cell--MD,
+.cell--MT {
+  box-shadow: inset 0 0 0 calc(100cqw / 15 * 0.09) rgb(0 0 0 / 0.35);
+}
+
 .cell__star {
   font-size: calc(100cqw / 15 * 0.62);
   line-height: 1;
@@ -596,7 +650,9 @@ textarea {
 }
 
 .cell--cursor {
-  box-shadow: inset 0 0 0 2px var(--chalk);
+  box-shadow:
+    inset 0 0 0 2px var(--cursor-dark),
+    inset 0 0 0 4px var(--chalk);
 }
 
 .cell--cursor::after {
@@ -666,13 +722,17 @@ textarea {
   box-shadow: inset 0 calc(100cqw / 15 * -0.07) 0 var(--buis-edge);
 }
 
+.cell > .tile .tile__v {
+  font-size: max(6px, 0.42em);
+}
+
 .tile--blank .tile__l {
-  color: var(--garance);
+  color: var(--blank-ink);
 }
 
 .tile--pending {
   background: linear-gradient(170deg, #fff2d6, #f0d9a8 70%);
-  outline: 2px solid var(--ocre);
+  outline: 2px solid var(--enamel);
   outline-offset: -2px;
   cursor: grab;
   touch-action: none;
@@ -686,7 +746,7 @@ textarea {
   width: 16%;
   height: 16%;
   border-radius: 50%;
-  background: var(--ciel);
+  background: var(--enamel);
 }
 
 .tile--fresh {
@@ -762,7 +822,8 @@ textarea {
 }
 
 .rack {
-  --rt: clamp(40px, 11.5vw, 58px);
+  /* Sept lettres, leurs écarts et les marges tiennent dans l'écran, même à 320 px. */
+  --rt: clamp(32px, calc((100vw - 64px) / 7), 58px);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -938,9 +999,20 @@ textarea {
   cursor: pointer;
 }
 
-.tabs__tab[aria-selected='true'] {
+.tabs__tab[aria-selected='true'],
+.lobby .tabs__title {
   color: var(--ink);
-  border-bottom-color: var(--enamel);
+  border-bottom-color: var(--tab-line);
+}
+
+/* Le salon n'a qu'un panneau : un titre qui ressemble à l'onglet choisi. */
+.lobby .tabs__title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.45;
+  text-align: center;
+  cursor: default;
 }
 
 .badge {
@@ -1009,7 +1081,7 @@ textarea {
 }
 
 .history__bingo {
-  color: var(--vert);
+  color: var(--success);
   font-weight: 600;
 }
 
@@ -1073,23 +1145,25 @@ textarea {
 
 /* Fin de partie */
 
-.overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(10 18 34 / 0.55);
+/* Boîte de dialogue native (#end-dialog) : le fond assombri est son ::backdrop. */
+.dialog--end {
+  width: min(100% - 32px, 520px);
 }
 
 .end {
-  width: min(100%, 520px);
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
   padding: 24px;
   display: grid;
   gap: 18px;
+  overflow-wrap: anywhere;
+}
+
+.end h2:focus {
+  outline: none;
+}
+
+.end h2:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
 }
 
 .end h2 {
@@ -1149,6 +1223,33 @@ textarea {
   font-weight: 700;
 }
 
+.ranking li.is-out {
+  color: var(--muted);
+}
+
+.ranking li.is-out .ranking__name {
+  text-decoration: line-through;
+}
+
+.highlights {
+  display: grid;
+  gap: 6px;
+}
+
+.highlights h3 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.highlights ul {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  font-size: 15px;
+}
+
 .end__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1184,11 +1285,26 @@ textarea {
   font-weight: 600;
 }
 
+/* Les titres reçoivent le focus à l'ouverture (pour la lecture), sans anneau à la souris. */
+.dialog__body h2:focus {
+  outline: none;
+}
+
+.dialog__body h2:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
+/* Le bouton « Fermer » des règles reste visible pendant la lecture. */
 .dialog__actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  padding-block: 12px;
+  background: var(--panel);
 }
 
 .letters-grid {
@@ -1236,14 +1352,27 @@ textarea {
   gap: 8px;
 }
 
+/* Pastilles de la légende : mêmes couleurs, codes et cadres que les cases du plateau. */
 .legend i {
-  width: 18px;
-  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 4px;
   border-radius: 3px;
   flex: none;
+  font-family: var(--font-display);
+  font-style: normal;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--chalk);
 }
 .sw--LD {
   background: var(--ciel);
+}
+.legend .sw--LD {
+  color: #0f2240;
 }
 .sw--LT {
   background: var(--vert);
@@ -1251,8 +1380,15 @@ textarea {
 .sw--MD {
   background: var(--ocre);
 }
+.legend .sw--MD {
+  color: #2a1d05;
+}
 .sw--MT {
   background: var(--garance);
+}
+.sw--MD,
+.sw--MT {
+  box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.35);
 }
 
 .unseen__intro {
@@ -1311,12 +1447,12 @@ kbd {
 }
 
 .toast--error {
-  background: var(--danger);
+  background: var(--toast-danger);
   color: #fff;
 }
 
 .toast--success {
-  background: var(--success);
+  background: var(--toast-success);
   color: #fff;
 }
 
@@ -1331,8 +1467,12 @@ kbd {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 
@@ -1390,8 +1530,18 @@ kbd {
     font-size: 20px;
   }
 
+  /* Masqué à l'écran mais toujours lu : c'est le titre de la liste des scores. */
   .scores .side__title {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .game__tabs {
@@ -1460,6 +1610,55 @@ kbd {
   .topbar .btn {
     min-height: 36px;
     padding: 6px 10px;
+  }
+}
+
+/* Contraste élevé de Windows : les couleurs sont imposées, les ombres disparaissent. On
+   redonne des bords aux cases, et le curseur, la sélection et le dernier coup passent par la
+   couleur système de mise en évidence. */
+@media (forced-colors: active) {
+  .cell {
+    border: 1px solid CanvasText;
+  }
+
+  .cell--cursor {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .cell--cursor.cursor-h::after {
+    border-left-color: Highlight;
+  }
+
+  .cell--cursor.cursor-v::after {
+    border-top-color: Highlight;
+  }
+
+  .tile {
+    border: 1px solid CanvasText;
+  }
+
+  .tile--rack[aria-pressed='true'] {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .tile--pending {
+    outline-color: Highlight;
+  }
+
+  .tile--last::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .dot {
+    border: 1px solid CanvasText;
+  }
+
+  .dot--on {
+    background: CanvasText;
+    forced-color-adjust: none;
   }
 }
 
