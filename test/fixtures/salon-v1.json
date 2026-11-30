@@ -1,0 +1,795 @@
+{
+  "format": 1,
+  "savedAt": 1764500155000,
+  "final": true,
+  "room": {
+    "code": "JEU42",
+    "players": [
+      {
+        "id": "joueur-alice",
+        "token": "jeton-de-test-alice",
+        "name": "Alice",
+        "joinedAt": 1764500000000
+      },
+      {
+        "id": "joueur-bob",
+        "token": "jeton-de-test-bob",
+        "name": "Bob",
+        "joinedAt": 1764500005000
+      },
+      {
+        "id": "joueur-chloe",
+        "token": "jeton-de-test-chloe",
+        "name": "Chloé",
+        "joinedAt": 1764500010000
+      }
+    ],
+    "hostId": "joueur-alice",
+    "status": "playing",
+    "settings": {
+      "turnSeconds": 120
+    },
+    "chat": [
+      {
+        "id": "message-1",
+        "playerId": "joueur-bob",
+        "name": "Bob",
+        "text": "Bien joué !",
+        "at": 1764500130000
+      }
+    ],
+    "turnRemainingMs": 105000,
+    "game": {
+      "board": [
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "letter": "T",
+            "blank": false,
+            "playerId": "joueur-chloe",
+            "turn": 1
+          },
+          {
+            "letter": "P",
+            "blank": false,
+            "playerId": "joueur-chloe",
+            "turn": 1
+          },
+          {
+            "letter": "E",
+            "blank": false,
+            "playerId": "joueur-chloe",
+            "turn": 1
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "letter": "I",
+            "blank": false,
+            "playerId": "joueur-alice",
+            "turn": 2
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "letter": "E",
+            "blank": false,
+            "playerId": "joueur-alice",
+            "turn": 2
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bag": [
+        {
+          "id": "t42",
+          "letter": "I"
+        },
+        {
+          "id": "t55",
+          "letter": "M"
+        },
+        {
+          "id": "t29",
+          "letter": "E"
+        },
+        {
+          "id": "t76",
+          "letter": "S"
+        },
+        {
+          "id": "t36",
+          "letter": "H"
+        },
+        {
+          "id": "t89",
+          "letter": "U"
+        },
+        {
+          "id": "t74",
+          "letter": "R"
+        },
+        {
+          "id": "t50",
+          "letter": "L"
+        },
+        {
+          "id": "t94",
+          "letter": "U"
+        },
+        {
+          "id": "t62",
+          "letter": "O"
+        },
+        {
+          "id": "t33",
+          "letter": "F"
+        },
+        {
+          "id": "t37",
+          "letter": "H"
+        },
+        {
+          "id": "t20",
+          "letter": "E"
+        },
+        {
+          "id": "t82",
+          "letter": "S"
+        },
+        {
+          "id": "t77",
+          "letter": "S"
+        },
+        {
+          "id": "t54",
+          "letter": "M"
+        },
+        {
+          "id": "t17",
+          "letter": "D"
+        },
+        {
+          "id": "t92",
+          "letter": "U"
+        },
+        {
+          "id": "t26",
+          "letter": "E"
+        },
+        {
+          "id": "t12",
+          "letter": "C"
+        },
+        {
+          "id": "t101",
+          "letter": "?"
+        },
+        {
+          "id": "t99",
+          "letter": "Y"
+        },
+        {
+          "id": "t43",
+          "letter": "I"
+        },
+        {
+          "id": "t40",
+          "letter": "I"
+        },
+        {
+          "id": "t65",
+          "letter": "O"
+        },
+        {
+          "id": "t7",
+          "letter": "A"
+        },
+        {
+          "id": "t19",
+          "letter": "E"
+        },
+        {
+          "id": "t30",
+          "letter": "E"
+        },
+        {
+          "id": "t97",
+          "letter": "W"
+        },
+        {
+          "id": "t34",
+          "letter": "G"
+        },
+        {
+          "id": "t23",
+          "letter": "E"
+        },
+        {
+          "id": "t39",
+          "letter": "I"
+        },
+        {
+          "id": "t46",
+          "letter": "J"
+        },
+        {
+          "id": "t75",
+          "letter": "R"
+        },
+        {
+          "id": "t21",
+          "letter": "E"
+        },
+        {
+          "id": "t2",
+          "letter": "A"
+        },
+        {
+          "id": "t91",
+          "letter": "U"
+        },
+        {
+          "id": "t59",
+          "letter": "N"
+        },
+        {
+          "id": "t73",
+          "letter": "R"
+        },
+        {
+          "id": "t25",
+          "letter": "E"
+        },
+        {
+          "id": "t32",
+          "letter": "F"
+        },
+        {
+          "id": "t56",
+          "letter": "N"
+        },
+        {
+          "id": "t16",
+          "letter": "D"
+        },
+        {
+          "id": "t11",
+          "letter": "B"
+        },
+        {
+          "id": "t90",
+          "letter": "U"
+        },
+        {
+          "id": "t80",
+          "letter": "S"
+        },
+        {
+          "id": "t1",
+          "letter": "A"
+        },
+        {
+          "id": "t102",
+          "letter": "?"
+        },
+        {
+          "id": "t10",
+          "letter": "B"
+        },
+        {
+          "id": "t63",
+          "letter": "O"
+        },
+        {
+          "id": "t66",
+          "letter": "O"
+        },
+        {
+          "id": "t57",
+          "letter": "N"
+        },
+        {
+          "id": "t6",
+          "letter": "A"
+        },
+        {
+          "id": "t58",
+          "letter": "N"
+        },
+        {
+          "id": "t64",
+          "letter": "O"
+        },
+        {
+          "id": "t47",
+          "letter": "K"
+        },
+        {
+          "id": "t98",
+          "letter": "X"
+        },
+        {
+          "id": "t4",
+          "letter": "A"
+        },
+        {
+          "id": "t48",
+          "letter": "L"
+        },
+        {
+          "id": "t14",
+          "letter": "C"
+        },
+        {
+          "id": "t35",
+          "letter": "G"
+        },
+        {
+          "id": "t38",
+          "letter": "I"
+        },
+        {
+          "id": "t78",
+          "letter": "S"
+        },
+        {
+          "id": "t52",
+          "letter": "L"
+        },
+        {
+          "id": "t8",
+          "letter": "A"
+        },
+        {
+          "id": "t51",
+          "letter": "L"
+        },
+        {
+          "id": "t86",
+          "letter": "T"
+        },
+        {
+          "id": "t70",
+          "letter": "R"
+        },
+        {
+          "id": "t9",
+          "letter": "A"
+        },
+        {
+          "id": "t44",
+          "letter": "I"
+        },
+        {
+          "id": "t96",
+          "letter": "V"
+        },
+        {
+          "id": "t67",
+          "letter": "P"
+        },
+        {
+          "id": "t31",
+          "letter": "E"
+        },
+        {
+          "id": "t72",
+          "letter": "R"
+        },
+        {
+          "id": "t79",
+          "letter": "S"
+        },
+        {
+          "id": "t60",
+          "letter": "N"
+        }
+      ],
+      "players": [
+        {
+          "id": "joueur-chloe",
+          "name": "Chloé",
+          "score": 10,
+          "rack": [
+            {
+              "id": "t53",
+              "letter": "M"
+            },
+            {
+              "id": "t27",
+              "letter": "E"
+            },
+            {
+              "id": "t61",
+              "letter": "N"
+            },
+            {
+              "id": "t84",
+              "letter": "T"
+            },
+            {
+              "id": "t3",
+              "letter": "A"
+            },
+            {
+              "id": "t22",
+              "letter": "E"
+            },
+            {
+              "id": "t93",
+              "letter": "U"
+            }
+          ],
+          "resigned": false,
+          "endAdjustment": 0
+        },
+        {
+          "id": "joueur-alice",
+          "name": "Alice",
+          "score": 5,
+          "rack": [
+            {
+              "id": "t83",
+              "letter": "T"
+            },
+            {
+              "id": "t69",
+              "letter": "Q"
+            },
+            {
+              "id": "t28",
+              "letter": "E"
+            },
+            {
+              "id": "t100",
+              "letter": "Z"
+            },
+            {
+              "id": "t95",
+              "letter": "V"
+            },
+            {
+              "id": "t15",
+              "letter": "D"
+            },
+            {
+              "id": "t88",
+              "letter": "T"
+            }
+          ],
+          "resigned": false,
+          "endAdjustment": 0
+        },
+        {
+          "id": "joueur-bob",
+          "name": "Bob",
+          "score": 0,
+          "rack": [
+            {
+              "id": "t41",
+              "letter": "I"
+            },
+            {
+              "id": "t71",
+              "letter": "R"
+            },
+            {
+              "id": "t5",
+              "letter": "A"
+            },
+            {
+              "id": "t49",
+              "letter": "L"
+            },
+            {
+              "id": "t85",
+              "letter": "T"
+            },
+            {
+              "id": "t81",
+              "letter": "S"
+            },
+            {
+              "id": "t13",
+              "letter": "C"
+            }
+          ],
+          "resigned": false,
+          "endAdjustment": 0
+        }
+      ],
+      "currentIndex": 1,
+      "turn": 5,
+      "status": "playing",
+      "history": [
+        {
+          "n": 1,
+          "turn": 1,
+          "type": "play",
+          "playerId": "joueur-chloe",
+          "words": [
+            {
+              "word": "TPE",
+              "score": 10
+            }
+          ],
+          "score": 10,
+          "bingo": false
+        },
+        {
+          "n": 2,
+          "turn": 2,
+          "type": "play",
+          "playerId": "joueur-alice",
+          "words": [
+            {
+              "word": "PIE",
+              "score": 5
+            }
+          ],
+          "score": 5,
+          "bingo": false
+        },
+        {
+          "n": 3,
+          "turn": 3,
+          "type": "exchange",
+          "playerId": "joueur-bob",
+          "count": 3
+        },
+        {
+          "n": 4,
+          "turn": 4,
+          "type": "pass",
+          "playerId": "joueur-chloe"
+        }
+      ],
+      "scorelessStreak": 2,
+      "lastMove": [],
+      "end": null
+    }
+  }
+}

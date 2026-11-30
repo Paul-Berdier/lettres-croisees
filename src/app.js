@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
@@ -49,7 +50,20 @@ function rateLimiter(limit, windowMs) {
   };
 }
 
-export function createGameServer({ dictionary, random, logger = console, trustProxy = false, roomOptions = {} } = {}) {
+/**
+ * @param {object} options
+ * @param {import('./store.js').RoomStore|null} [options.store] sauvegarde des salons (null : désactivée)
+ * @param {number} [options.shutdownNoticeMs] délai entre l'annonce d'arrêt aux clients et la fermeture
+ */
+export function createGameServer({
+  dictionary,
+  random,
+  logger = console,
+  trustProxy = false,
+  roomOptions = {},
+  store = null,
+  shutdownNoticeMs = 250,
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -76,14 +90,30 @@ export function createGameServer({ dictionary, random, logger = console, trustPr
     }
   };
 
-  const rooms = new RoomManager({ isWord: dictionary.has, random, onUpdate: broadcast, ...roomOptions });
+  const rooms = new RoomManager({ isWord: dictionary.has, random, onUpdate: broadcast, store, ...roomOptions });
+  if (store) {
+    const loaded = store.loadAll(store.now());
+    const { restored, failed } = rooms.restore(loaded.rooms, rooms.now());
+    for (const { code, error } of failed) store.quarantine(code, error);
+    const setAside = loaded.quarantined + loaded.skipped + failed.length;
+    logger.info?.(`${restored} salons restaurés, ${setAside} mis de côté`);
+    if (loaded.expired > 0) logger.info?.(`${loaded.expired} sauvegardes trop anciennes supprimées`);
+  }
   const sweeper = setInterval(() => {
     for (const room of rooms.sweep()) broadcast(room);
   }, 30_000);
   sweeper.unref();
 
+  // Toujours 200, même si la sauvegarde est en panne : avec un volume, un contrôle de santé
+  // en échec coupe le service. Pas de nombre de salons, qui aiderait à deviner des codes.
   app.get('/health', (req, res) => {
-    res.json({ status: 'ok', mots: dictionary.size, salons: rooms.size });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      version: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7) || 'local',
+      mots: dictionary.size,
+      sauvegarde: store?.stats() ?? { active: false },
+    });
   });
   app.get('/api/config', (req, res) => {
     res.json({ ...publicConfig(), turnDurations: TURN_DURATIONS, skipGraceSeconds: SKIP_GRACE_MS / 1000 });
@@ -108,7 +138,7 @@ export function createGameServer({ dictionary, random, logger = console, trustPr
       socket.leave(roomCode);
       socket.data.roomCode = null;
       socket.data.playerId = null;
-      const room = rooms.rooms.get(roomCode);
+      const room = rooms.find(roomCode);
       if (room) {
         room.disconnect(playerId);
         broadcast(room);
@@ -246,17 +276,33 @@ export function createGameServer({ dictionary, random, logger = console, trustPr
     });
   });
 
+  /**
+   * Arrêt : prévient les clients, sauvegarde chaque salon avant d'arrêter les minuteurs (qui
+   * effacent le temps de tour restant), puis ferme les connexions et attend les écritures.
+   */
+  const shutdown = async () => {
+    const started = Date.now();
+    clearInterval(sweeper);
+    io.emit('serveur:arret');
+    // Sans ce délai, un client en long-polling perd l'annonce : la fermeture arrive avant.
+    if (shutdownNoticeMs > 0) await delay(shutdownNoticeMs);
+    const saved = store?.snapshotAll() ?? 0;
+    // Les déconnexions déclenchées par io.close() ne doivent plus programmer d'écriture.
+    if (store) store.closed = true;
+    rooms.disposeAll();
+    await new Promise((resolve) => io.close(() => resolve()));
+    await store?.drain();
+    if (store?.active) logger.info?.(`arrêt : ${saved} salons sauvegardés en ${Date.now() - started} ms`);
+  };
+  let closing = null;
+
   return {
     app,
     httpServer,
     io,
     rooms,
-    close: () =>
-      new Promise((resolve) => {
-        clearInterval(sweeper);
-        for (const room of rooms.rooms.values()) room.dispose();
-        io.close(() => resolve());
-      }),
+    store,
+    close: () => (closing ??= shutdown()),
   };
 }
 
