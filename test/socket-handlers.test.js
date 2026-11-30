@@ -49,16 +49,27 @@ function client(target = server) {
 
 const call = (socket, event, payload = {}) => new Promise((resolve) => socket.emit(event, payload, resolve));
 
-const nextState = (socket, predicate) =>
-  new Promise((resolve) => {
-    const found = socket.states.findLast(predicate);
+/**
+ * Dernier état reçu par cette connexion qui vérifie `predicate`, ou le prochain à arriver.
+ * `since` ignore les états reçus avant cet indice de `socket.states` (par exemple ceux d'avant
+ * une action). Échoue au bout de `timeoutMs` au lieu de bloquer la suite de tests.
+ */
+const nextState = (socket, predicate, { since = 0, timeoutMs = 5000 } = {}) =>
+  new Promise((resolve, reject) => {
+    const found = socket.states.slice(since).findLast(predicate);
     if (found) return resolve(found);
+    let timer;
     const handler = (s) => {
       if (predicate(s)) {
+        clearTimeout(timer);
         socket.off('state', handler);
         resolve(s);
       }
     };
+    timer = setTimeout(() => {
+      socket.off('state', handler);
+      reject(new Error(`Aucun état attendu reçu en ${timeoutMs} ms.`));
+    }, timeoutMs);
     socket.on('state', handler);
   });
 
@@ -204,11 +215,19 @@ test('échange, tour d’un absent, abandon et retour au salon sont diffusés à
   const refused = await call(notHost, 'room:lobby');
   assert.equal(refused.ok, false);
   assert.match(refused.error, /hôte/);
+  // Seuls comptent les états reçus après la demande : ceux d'avant le lancement avaient déjà
+  // le statut « lobby », sans partie et avec les trois joueurs.
+  const marks = new Map(ids.map((id) => [id, byId.get(id).states.length]));
   const lobbyReply = await call(byId.get(hostId), 'room:lobby');
   assert.equal(lobbyReply.ok, true, lobbyReply.error);
   for (const id of ids) {
-    const view = await nextState(byId.get(id), (v) => v.status === 'lobby');
+    const socket = byId.get(id);
+    const view = await nextState(socket, (v) => v.status === 'lobby', { since: marks.get(id) });
     assert.equal(view.game, null);
     assert.equal(view.players.length, 3);
+    // Garde-fou : cet état arrive bien après la fin de partie reçue par la même connexion.
+    const endedAt = socket.states.findLastIndex((v) => v.status === 'ended');
+    assert.ok(endedAt >= 0, 'la fin de partie aurait dû être reçue');
+    assert.ok(socket.states.indexOf(view) > endedAt, 'le retour au salon doit suivre la fin de partie');
   }
 });
