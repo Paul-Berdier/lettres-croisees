@@ -763,6 +763,9 @@ textarea {
 /* Chevalet et actions */
 
 .dock {
+  /* Le chevalet se mesure sur la largeur du bandeau (unités cqw), pas sur celle de la fenêtre :
+     100vw compte aussi la barre de défilement verticale, quand elle prend de la place. */
+  container-type: inline-size;
   display: grid;
   gap: 12px;
   width: min(100%, 720px);
@@ -822,14 +825,15 @@ textarea {
 }
 
 .rack {
-  /* Sept lettres, leurs écarts et les marges tiennent dans l'écran, même à 320 px. */
-  --rt: clamp(32px, calc((100vw - 64px) / 7), 58px);
+  /* Sept lettres, six écarts et 2 × 10 px de marge tiennent dans le bandeau, même à 320 px. */
+  --rack-gap: clamp(4px, 1.2cqw, 8px);
+  --rt: clamp(32px, calc((100cqw - 20px - 6 * var(--rack-gap)) / 7), 58px);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   display: flex;
   justify-content: center;
-  gap: clamp(4px, 1.2vw, 8px);
+  gap: var(--rack-gap);
   min-height: calc(var(--rt) + 20px);
   padding: 10px;
   border-radius: var(--r-m);

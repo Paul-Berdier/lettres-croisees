@@ -207,7 +207,6 @@ function onState(view) {
     if (startedNow) state.lastHistoryN = null;
   }
   const wasMyTurn = isMyTurn();
-  const endedNow = view.game?.status === 'ended' && previous?.game?.status === 'playing';
   state.room = view;
 
   const lastChat = view.chat.at(-1);
@@ -221,7 +220,8 @@ function onState(view) {
 
   document.title = isMyTurn() ? '(À vous) Lettres croisées' : 'Lettres croisées';
   render();
-  if (endedNow) announce(`Partie terminée. ${endTitle(view, view.game)}`);
+  // La fin de partie n'est pas annoncée à part : la boîte de résultats s'ouvre et prend le
+  // focus, et les lecteurs d'écran lisent son titre et sa raison (aria-describedby).
   if (state.freshCells.size) setTimeout(() => (state.freshCells = new Set()), 450);
 }
 
@@ -555,6 +555,31 @@ function announce(text) {
   announceFrame = requestAnimationFrame(() => {
     box.textContent = text;
   });
+}
+
+// Une boîte modale ouverte rend tout le reste de la page inerte : sous le voile, et absent
+// pour les lecteurs d'écran. Le bandeau de connexion, les notifications et la zone d'annonces
+// passent donc dans la boîte ouverte, puis reviennent dans la page à sa fermeture.
+
+let feedbackNodes = null;
+
+/** `leaving` : boîte dont le contenu va être réécrit, et qui ne doit donc rien garder. */
+function placeFeedback(leaving = null) {
+  feedbackNodes ??= { banner: $('#banner'), toasts: $('#toasts'), status: $('#sr-status') };
+  const { banner, toasts, status } = feedbackNodes;
+  const host = [$('#dialog'), $('#end-dialog')].find((dialog) => dialog?.open && dialog !== leaving);
+  // On ne déplace que ce qui n'est pas à sa place : une zone d'annonces déplacée est
+  // recréée par les lecteurs d'écran.
+  if (host) {
+    if (host.firstElementChild !== banner) host.prepend(banner);
+    if (toasts.parentElement !== host) host.append(toasts);
+    if (status.parentElement !== host) host.append(status);
+    return;
+  }
+  const app = $('#app');
+  if (app.previousElementSibling !== banner) app.before(banner);
+  if (toasts.parentElement !== document.body) app.after(toasts);
+  if (status.parentElement !== document.body) toasts.after(status);
 }
 
 function renderBanner() {
@@ -1132,7 +1157,7 @@ function endView(room, g) {
   const isHost = room.hostId === room.you;
   return `<div class="end">
       <h2 id="end-title" tabindex="-1">${esc(endTitle(room, g))}</h2>
-      <p class="end__reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
+      <p class="end__reason" id="end-reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
       <ol class="ranking">${rows}</ol>
       ${highlightsView(g, highlights)}
       <div class="end__actions">
@@ -1160,27 +1185,38 @@ function renderEnd(kind) {
       // Retour au salon, nouvelle partie ou départ : le focus passe à la nouvelle vue.
       const hadFocus = dialog.contains(document.activeElement);
       dialog.close();
+      placeFeedback();
       if (hadFocus && focusLost(dialog)) focusFallback();
     }
     return;
   }
   const html = endView(room, g);
   if (html !== endHtml) {
-    const snapshot = captureUi(dialog);
-    dialog.innerHTML = html;
+    // Le résultat a sa propre case : le bandeau et les notifications, placés dans la boîte
+    // pendant qu'elle est ouverte, ne sont pas effacés quand il change.
+    let content = dialog.querySelector(':scope > .end-content');
+    if (!content) {
+      content = document.createElement('div');
+      content.className = 'end-content';
+      dialog.prepend(content);
+    }
+    const snapshot = captureUi(content);
+    content.innerHTML = html;
     endHtml = html;
-    restoreUi(dialog, snapshot, () => focusQuietly($('#end-title')));
+    restoreUi(content, snapshot, () => focusQuietly($('#end-title')));
   }
   if (!dialog.open) {
     // Une autre boîte (règles, joker, confirmation) n'a plus lieu d'être : la partie est finie.
     if ($('#dialog').open) $('#dialog').close();
     dialog.showModal();
+    placeFeedback();
     dialog.scrollTop = 0;
     focusQuietly($('#end-title'));
   }
 }
 
 function onEndClose() {
+  placeFeedback();
   const g = game();
   if (viewKind() === 'game' && g?.status === 'ended' && !state.endDismissed) {
     // Échap ou « Voir le plateau » : on garde un bouton pour revenir aux résultats.
@@ -1355,6 +1391,8 @@ function openDialog(html, { onClose } = {}) {
   const dialog = $('#dialog');
   const opener = document.activeElement;
   const returnKey = opener && $('#app').contains(opener) ? focusKeyOf(opener) : null;
+  // Bandeau et notifications sortent avant que le contenu soit remplacé (voir placeFeedback).
+  placeFeedback(dialog);
   dialog.innerHTML = html;
   dialog.returnValue = '';
   dialog.onclose = async () => {
@@ -1370,6 +1408,7 @@ function openDialog(html, { onClose } = {}) {
     }
   };
   dialog.showModal();
+  placeFeedback();
   const first = dialog.querySelector('[autofocus]');
   if (first && document.activeElement !== first) first.focus({ preventScroll: true });
   // Les règles sont longues : on les ouvre en haut, pas au bouton du bas.
@@ -1626,6 +1665,9 @@ function onTabKey(event, tabEl) {
   return true;
 }
 
+/** Curseur posé par onFocusIn : il disparaît si le joueur quitte le plateau sans s'en servir. */
+let autoCursor = null;
+
 /** Arrivée au clavier sur le plateau sans curseur : il se place sur l'étoile centrale. */
 function onFocusIn(event) {
   if (event.target.id !== 'board' || restoringFocus || state.cursor || state.exchange) return;
@@ -1634,8 +1676,24 @@ function onFocusIn(event) {
   if (!g || g.status !== 'playing' || !mine || mine.resigned) return;
   if (!event.target.matches(':focus-visible')) return;
   state.cursor = { row: state.config.center, col: state.config.center, horizontal: true };
+  autoCursor = state.cursor;
   state.typed = [];
   render();
+}
+
+/** Tab traverse le plateau sans s'y arrêter : le curseur posé à l'arrivée ne reste pas. */
+function onFocusOut(event) {
+  if (event.target.id !== 'board' || !autoCursor) return;
+  const next = event.relatedTarget;
+  // Fenêtre quittée, ou clic hors de tout élément focalisable : le curseur reste.
+  if (!next || event.target.contains(next)) return;
+  const placed = autoCursor;
+  autoCursor = null;
+  // Déplacé, tourné ou utilisé pour écrire : c'est un autre objet, on le garde.
+  if (state.cursor !== placed || state.pending.length) return;
+  state.cursor = null;
+  // Après le changement de focus, pour ne pas redessiner l'élément qui le reçoit.
+  setTimeout(render, 0);
 }
 
 function onClick(event) {
@@ -1837,9 +1895,15 @@ function onKeyDown(event) {
   const mine = g.players.find((p) => p.id === me());
   if (!mine || mine.resigned || state.exchange) return;
 
-  const onBoard = event.target.closest('#board') || state.cursor;
+  // Les touches du plateau ne valent que sur le plateau, ou quand rien n'a le focus. Ailleurs
+  // (onglets, liste des coups, barre du haut), flèches, Espace et Entrée gardent leur effet
+  // habituel. Les lettres et l'effacement suivent aussi depuis un bouton du chevalet ou des
+  // actions : on touche une case, puis « Mélanger », puis on écrit son mot.
+  const target = event.target;
+  const onBoard = Boolean(target.closest('#board')) || target === document.body || target === document.documentElement;
+  const typing = state.cursor && (onBoard || Boolean(target.closest('.dock button')));
   const arrows = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
-  if (event.key === 'Enter' && state.pending.length && !event.target.closest('button')) {
+  if (event.key === 'Enter' && state.pending.length && onBoard) {
     event.preventDefault();
     playMove();
   } else if (event.key === 'Escape') {
@@ -1849,15 +1913,15 @@ function onKeyDown(event) {
     event.preventDefault();
     moveCursor(...arrows[event.key]);
     render();
-  } else if (event.key === ' ' && state.cursor && !event.target.closest('button, [role="tab"]')) {
+  } else if (event.key === ' ' && state.cursor && onBoard) {
     event.preventDefault();
     state.cursor = { ...state.cursor, horizontal: !state.cursor.horizontal };
     render();
     announce(state.cursor.horizontal ? 'Sens horizontal' : 'Sens vertical');
-  } else if (event.key === 'Backspace' && state.cursor) {
+  } else if (event.key === 'Backspace' && typing) {
     event.preventDefault();
     backspace();
-  } else if (event.key.length === 1 && state.cursor) {
+  } else if (event.key.length === 1 && typing) {
     const letter = normalizeLetter(event.key);
     if (letter) {
       event.preventDefault();
@@ -1975,9 +2039,11 @@ async function boot() {
   app.addEventListener('change', onChange);
   app.addEventListener('pointerdown', onPointerDown);
   app.addEventListener('focusin', onFocusIn);
+  app.addEventListener('focusout', onFocusOut);
   const endDialog = $('#end-dialog');
   endDialog.addEventListener('click', onClick);
   endDialog.addEventListener('close', onEndClose);
+  $('#dialog').addEventListener('close', () => placeFeedback());
   document.addEventListener('keydown', onKeyDown);
   setInterval(updateTimer, 500);
 

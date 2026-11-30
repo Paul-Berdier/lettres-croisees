@@ -22,6 +22,64 @@ async function tabOntoBoard(page) {
   await expect(page.locator('#board')).toBeFocused();
 }
 
+/**
+ * Garde une référence au socket du client (window.__socket) et au dernier état reçu
+ * (window.__lastState), puis recharge la page : le joueur reprend sa place dans la partie.
+ */
+async function captureSocket(page) {
+  await page.addInitScript(() => {
+    let real;
+    Object.defineProperty(window, 'io', {
+      configurable: true,
+      get() {
+        return (
+          real &&
+          ((...args) => {
+            const socket = real(...args);
+            window.__socket = socket;
+            socket.on('state', (view) => {
+              window.__lastState = view;
+            });
+            return socket;
+          })
+        );
+      },
+      set(value) {
+        real = value;
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.locator('.tile--rack')).toHaveCount(7);
+  await expect.poll(() => page.evaluate(() => Boolean(window.__lastState?.game))).toBe(true);
+}
+
+/**
+ * L'élément est-il lu par les lecteurs d'écran ? Arbre d'accessibilité de Chromium : tout ce
+ * qui est hors d'une boîte modale ouverte y est ignoré (raison « activeModalDialog »).
+ */
+async function exposedToScreenReaders(page, selector) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    if (!nodeId) return false;
+    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    return Boolean(nodes[0]) && !nodes[0].ignored;
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/** Retient, pour chaque touche, si le jeu a empêché son effet habituel (window.__prevented). */
+const watchPrevented = (page) =>
+  page.evaluate(() =>
+    document.addEventListener('keydown', (event) => {
+      window.__prevented = event.defaultPrevented;
+    }),
+  );
+const lastKeyPrevented = (page) => page.evaluate(() => window.__prevented);
+
 test('le focus reste en place : Mélanger, onglets, Passer, discussion reçue, Jouer', async ({ openRoom }) => {
   const { host, guest } = await openRoom();
   const pages = [host.page, guest.page];
@@ -121,6 +179,53 @@ test('plateau au clavier : même élément, curseur annoncé, lettres posées, s
   await expect(me.locator('.carnet li').first()).toContainText(/points?, \d+ lettres? sur le chevalet, (en|hors) ligne/);
 });
 
+test('touches du plateau : sans effet ailleurs, et curseur retiré quand Tab ne fait que passer', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const me = await currentPage([host.page, guest.page]);
+  const board = me.locator('#board');
+  const [letter] = await rackLetters(me);
+  const pending = me.locator('.tile--pending');
+  await watchPrevented(me);
+
+  // Tab traverse le plateau : le curseur posé à l'arrivée ne reste pas, la lettre est ignorée.
+  await tabOntoBoard(me);
+  await expect(board).toHaveAttribute('aria-activedescendant', 'cell-7-7');
+  await me.keyboard.press('Tab');
+  await expect(board).not.toBeFocused();
+  await expect(board).not.toHaveAttribute('aria-activedescendant');
+  await me.keyboard.press(letter);
+  await expect(pending).toHaveCount(0);
+
+  // Retour sur le plateau, curseur déplacé : il reste quand on s'en va.
+  await me.keyboard.press('Shift+Tab');
+  await expect(board).toBeFocused();
+  await expect(board).toHaveAttribute('aria-activedescendant', 'cell-7-7');
+  await me.keyboard.press('ArrowRight');
+  await expect(board).toHaveAttribute('aria-activedescendant', 'cell-7-8');
+
+  // Sur la liste des coups : les flèches et Espace font défiler, les lettres ne posent rien.
+  const panel = me.locator('#tabpanel');
+  for (let i = 0; i < 40 && !(await panel.evaluate((el) => el === document.activeElement)); i++) {
+    await me.keyboard.press('Tab');
+  }
+  await expect(panel).toBeFocused();
+  for (const key of ['ArrowDown', ' ', letter]) {
+    await me.keyboard.press(key);
+    expect(await lastKeyPrevented(me), `touche « ${key} » sur la liste`).toBe(false);
+  }
+  await expect(board).toHaveAttribute('aria-activedescendant', 'cell-7-8');
+  await expect(me.locator('#cell-7-8')).toHaveAttribute('aria-label', /curseur vers la droite$/);
+  await expect(pending).toHaveCount(0);
+
+  // Sur « Mélanger » : la flèche garde son effet ; une lettre s'écrit au curseur du plateau.
+  await me.locator('[data-action="shuffle"]').focus();
+  await me.keyboard.press('ArrowDown');
+  expect(await lastKeyPrevented(me)).toBe(false);
+  await expect(board).toHaveAttribute('aria-activedescendant', 'cell-7-8');
+  await me.keyboard.press(letter);
+  await expect(cell(me, 7, 8).locator('.tile--pending')).toBeVisible();
+});
+
 test('minuteur : le joueur qui a la main entend « Plus qu’une minute » puis « Plus que 15 secondes »', async ({ openRoom }) => {
   const { host, guest } = await openRoom({ start: false, clock: true });
   await host.page.locator('#turn-seconds').selectOption('120');
@@ -172,8 +277,10 @@ test('fin de partie : boîte modale, focus, Échap, et classement avec abandon',
   await expect(dialog).toHaveAttribute('open', '');
   await expect(other.locator('#end-title')).toBeFocused();
   await expect(other.locator('#end-title')).toHaveText('Vous avez gagné !');
-  await expect(other.locator('#sr-status')).toHaveText('Partie terminée. Vous avez gagné !');
-  await expect(other.getByRole('dialog', { name: 'Vous avez gagné !' })).toBeVisible();
+  // Pas d'annonce à part : la boîte prend le focus, et son titre et sa raison sont lus.
+  await expect(other.getByRole('dialog', { name: 'Vous avez gagné !' })).toHaveAccessibleDescription(
+    'Il ne reste qu’un seul joueur en lice.',
+  );
 
   // Tab ne sort jamais de la boîte vers la page derrière.
   const buttons = await dialog.locator('button').count();
@@ -225,6 +332,56 @@ test('fin de partie : boîte modale, focus, Échap, et classement avec abandon',
   await expect(guestPage.getByRole('heading', { level: 1, name: 'Salon d’attente' })).toBeFocused();
 });
 
+test('fin de partie : bandeau et notifications passent dans la boîte, visibles et lus', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const page = host.page;
+  await captureSocket(page);
+
+  // L'invité abandonne : l'hôte a gagné, et peut relancer une partie.
+  await guest.page.locator('[data-action="resign"]').click();
+  await guest.page.locator('#dialog [value="ok"]').click();
+  const dialog = page.locator('#end-dialog');
+  await expect(dialog).toHaveAttribute('open', '');
+  await expect(page.locator('#end-title')).toBeFocused();
+  for (const selector of ['#banner', '#toasts', '#sr-status']) {
+    await expect(dialog.locator(selector), `${selector} dans la boîte`).toHaveCount(1);
+  }
+  // La page derrière la boîte est bien inerte ; ce qui est passé dans la boîte ne l'est pas.
+  expect(await exposedToScreenReaders(page, '.topbar [data-action="rules"]'), 'page derrière la boîte').toBe(false);
+  expect(await exposedToScreenReaders(page, '#toasts'), 'notifications lues').toBe(true);
+  expect(await exposedToScreenReaders(page, '#sr-status'), 'annonces lues').toBe(true);
+
+  // Connexion coupée : le bandeau s'affiche au-dessus du voile, et il est lu.
+  await page.evaluate(() => window.__socket.disconnect());
+  const banner = page.locator('#banner');
+  await expect(banner).toHaveText('Connexion perdue. Reconnexion en cours…');
+  await expect(banner).toBeInViewport();
+  expect(await exposedToScreenReaders(page, '#banner'), 'bandeau lu').toBe(true);
+  const bannerOnTop = await banner.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  expect(bannerOnTop, 'bandeau au-dessus du voile').toBe(true);
+
+  // Le bouton de la boîte échoue : le message d'erreur s'affiche et il est lu.
+  await dialog.locator('[data-action="back-to-lobby"]').click();
+  const error = dialog.locator('.toast--error');
+  await expect(error).toHaveText('Connexion au serveur perdue, nouvelle tentative en cours.');
+  await expect(error).toBeInViewport();
+  expect(await exposedToScreenReaders(page, '.toast--error'), 'erreur lue').toBe(true);
+  await expect(dialog).toHaveAttribute('open', '');
+
+  // Boîte fermée : tout revient dans la page.
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toHaveAttribute('open', '');
+  for (const selector of ['#banner', '#toasts', '#sr-status']) {
+    await expect(page.locator(`body > ${selector}`), `${selector} revenu dans la page`).toHaveCount(1);
+  }
+  await expect(page.locator('#banner + #app')).toHaveCount(1);
+  expect(await exposedToScreenReaders(page, '#toasts')).toBe(true);
+  await expect(banner).toBeVisible();
+});
+
 test('règles : la boîte s’ouvre en haut, avec « Fermer » visible', async ({ openRoom }, testInfo) => {
   const { host } = await openRoom();
   const page = host.page;
@@ -240,9 +397,13 @@ test('règles : la boîte s’ouvre en haut, avec « Fermer » visible', async (
   await expect(close).toBeInViewport();
   // Les raccourcis clavier ne s'affichent pas sur un écran tactile.
   await expect(dialog.locator('.kbd-hint')).toBeVisible({ visible: isDesktop(testInfo) });
+  // Les notifications et les annonces (minuteur, coup adverse) restent lues pendant la lecture.
+  await expect(dialog.locator('#toasts')).toHaveCount(1);
+  expect(await exposedToScreenReaders(page, '#sr-status')).toBe(true);
   await close.click();
   await expect(dialog).not.toHaveAttribute('open', '');
   await expect(page.locator('.topbar [data-action="rules"]')).toBeFocused();
+  await expect(page.locator('body > #toasts')).toHaveCount(1);
 });
 
 test('petits écrans : codes des cases lisibles et aucun défilement horizontal', async ({ openRoom }) => {
@@ -280,36 +441,33 @@ test('petits écrans : codes des cases lisibles et aucun défilement horizontal'
   expect(narrow.scrollWidth).toBe(narrow.clientWidth);
 });
 
+test('chevalet : il tient dans le bandeau, même quand une barre de défilement prend de la place', async ({ openRoom }) => {
+  const { host } = await openRoom();
+  const page = host.page;
+  // Les navigateurs de test masquent les barres de défilement. Une marge de 15 px à droite de
+  // la page en tient lieu : la place disponible est plus étroite que 100vw, comme sous Windows.
+  await page.evaluate(() => {
+    document.body.style.marginRight = '15px';
+  });
+  for (const width of [375, 360, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBe(width);
+    const overflow = await page.evaluate(() => {
+      const edge = document.querySelector('.game__dock').getBoundingClientRect().right + 0.5;
+      return [...document.querySelectorAll('.dock > *, .tile--rack')]
+        .filter((el) => el.getBoundingClientRect().right > edge)
+        .map((el) => el.getAttribute('aria-label') ?? el.className);
+    });
+    expect(overflow, `éléments qui dépassent du bandeau à ${width} px`).toEqual([]);
+  }
+});
+
 test('rendu par régions : toucher une lettre du chevalet ne remplace que le chevalet', async ({ openRoom }, testInfo) => {
   test.skip(!isDesktop(testInfo), 'mesure faite une fois, sur ordinateur');
   const { host } = await openRoom();
   const page = host.page;
-  // On garde une référence au socket du client pour lui envoyer un état de fin de partie.
-  await page.addInitScript(() => {
-    let real;
-    Object.defineProperty(window, 'io', {
-      configurable: true,
-      get() {
-        return (
-          real &&
-          ((...args) => {
-            const socket = real(...args);
-            window.__socket = socket;
-            socket.on('state', (view) => {
-              window.__lastState = view;
-            });
-            return socket;
-          })
-        );
-      },
-      set(value) {
-        real = value;
-      },
-    });
-  });
-  await page.reload();
-  await expect(page.locator('.tile--rack')).toHaveCount(7);
-  await expect.poll(() => page.evaluate(() => Boolean(window.__lastState?.game))).toBe(true);
+  // Référence au socket du client, pour lui envoyer un état de fin de partie chargée.
+  await captureSocket(page);
 
   // Fin de partie chargée : 100 lettres posées, 200 coups, 50 messages.
   await page.evaluate(() => {
