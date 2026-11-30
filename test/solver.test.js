@@ -6,6 +6,7 @@ import { Game } from '../src/game/game.js';
 import { analyzeMove, createBoard, isBoardEmpty } from '../src/game/move.js';
 import { seededRandom } from '../src/game/random.js';
 import { createSolver } from '../src/game/solver.js';
+import { chooseMove } from '../src/game/bot.js';
 
 const dictionary = loadDictionary({ logger: { warn() {} } });
 const solver = createSolver(dictionary.words());
@@ -222,23 +223,96 @@ test('sur un petit lexique, le générateur trouve exactement tous les coups lé
   assert.ok(moves.every((m) => expected.get(keyOf(m.placements)) === m.score));
 });
 
-test('le nombre de coups proposés est plafonné', () => {
+const usesBlank = (move) => move.placements.some((p) => p.blank);
+
+/**
+ * Ce que doit renvoyer generate() avec un plafond de k coups, d'après la liste complète :
+ * les k meilleurs scores (à score égal, les premiers trouvés), le meilleur coup sans joker
+ * à la place du dernier s'il n'y figure pas, le tout dans l'ordre de découverte.
+ */
+function expectedCap(all, k) {
+  const kept = all.map((_, i) => i).sort((a, b) => all[b].score - all[a].score || a - b).slice(0, k);
+  let plain = -1;
+  all.forEach((move, i) => {
+    if (!usesBlank(move) && (plain < 0 || move.score > all[plain].score)) plain = i;
+  });
+  if (k > 1 && plain >= 0 && !kept.includes(plain)) kept[kept.length - 1] = plain;
+  return kept.sort((a, b) => a - b).map((i) => all[i]);
+}
+
+/** Mêmes coups dans le même ordre ; en cas d'écart, signale le premier (lisible même sur 20 000 coups). */
+function assertSameMoves(actual, expected, label) {
+  assert.equal(actual.length, expected.length, label);
+  const index = actual.findIndex((move, i) => keyOf(move.placements) !== keyOf(expected[i].placements));
+  if (index >= 0) {
+    assert.fail(
+      `${label} : coup n° ${index} ${keyOf(actual[index].placements)} (${actual[index].score} points), ` +
+        `attendu ${keyOf(expected[index].placements)} (${expected[index].score} points)`,
+    );
+  }
+}
+
+test('le nombre de coups proposés est plafonné aux meilleurs scores', () => {
   const capped = createSolver(dictionary.words(), { maxCandidates: 25 });
   const all = solver.generate(createBoard(), [...'ESRATIN']);
   assert.ok(all.length > 25);
   const some = capped.generate(createBoard(), [...'ESRATIN']);
   assert.equal(some.length, 25);
   assertAllLegal(createBoard(), some, dictionary.has);
+  assertSameMoves(some, expectedCap(all, 25), 'ESRATIN');
+  assert.equal(best(some).score, best(all).score);
+  // Avec un seul coup permis, c'est le meilleur.
+  const one = createSolver(dictionary.words(), { maxCandidates: 1 }).generate(createBoard(), [...'ESRATIN']);
+  assert.deepEqual(one, [best(all)]);
   // Valeur par défaut : 20 000 coups au plus, même avec deux jokers.
   const board = midGameBoard();
   assert.ok(solver.generate(board, [...'??EAIRN']).length <= 20000);
 });
 
+test('avec deux jokers, le plafond garde les meilleurs coups de tout le plateau', () => {
+  const uncapped = createSolver(dictionary.words(), { maxCandidates: Infinity });
+  // Position où l'ancien plafond s'arrêtait en cours de route : plus aucun coup vertical,
+  // ni rien après la ligne 13, et le niveau « fort » jouait 73 points au lieu de 92.
+  const board = midGameBoard(11);
+  for (const rack of ['??EAIRN', '??ESRTA']) {
+    const all = uncapped.generate(board, [...rack]);
+    assert.ok(all.length > 20000, `${all.length} coups avec ${rack}`);
+    const some = solver.generate(board, [...rack]);
+    assert.equal(best(some).score, best(all).score, rack);
+    assertSameMoves(some, expectedCap(all, 20000), rack);
+    assert.deepEqual(chooseMove(some, 'fort'), chooseMove(all, 'fort'), rack);
+    const vertical = (m) => m.placements.length > 1 && m.placements.every((p) => p.col === m.placements[0].col);
+    assert.ok(some.some(vertical), `aucun coup vertical gardé avec ${rack}`);
+    assert.ok(some.some((m) => m.placements.some((p) => p.row === BOARD_SIZE - 1)), rack);
+  }
+  assert.equal(best(solver.generate(board, [...'??EAIRN'])).score, 92);
+  assert.equal(best(solver.generate(board, [...'??ESRTA'])).score, 95);
+});
+
+test('le plafond garde le meilleur coup sans joker dont le niveau fort a besoin', () => {
+  // AB vaut 8 points sans joker ; les mots de quatre lettres posés avec les deux jokers
+  // en valent 20 (B sur la lettre compte triple), soit moins de 15 points d'écart.
+  const words = ['AB', 'CDAB', 'EFAB', 'GHAB'];
+  const rack = ['A', 'B', '?', '?'];
+  const all = createSolver(words, { maxCandidates: Infinity }).generate(createBoard(), rack);
+  const plainBest = best(all.filter((m) => !usesBlank(m)));
+  assert.equal(plainBest.score, 8);
+  assert.ok(all.filter((m) => m.score > plainBest.score).length > 2);
+  const some = createSolver(words, { maxCandidates: 2 }).generate(createBoard(), rack);
+  assertAllLegal(createBoard(), some, (w) => words.includes(w));
+  assertSameMoves(some, expectedCap(all, 2), 'AB??');
+  assert.equal(best(some).score, 20);
+  const choice = chooseMove(some, 'fort');
+  assert.deepEqual(choice, chooseMove(all, 'fort'));
+  assert.equal(usesBlank(choice), false);
+  assert.equal(choice.words[0].word, 'AB');
+});
+
 /** Plateau de milieu de partie : dix coups joués par le meilleur choix. */
-function midGameBoard() {
+function midGameBoard(seed = 5) {
   let board = null;
   let turns = 0;
-  selfPlay(5, (game) => {
+  selfPlay(seed, (game) => {
     turns++;
     if (turns === 11) board = game.board.map((row) => row.map((cell) => (cell ? { ...cell } : null)));
   });

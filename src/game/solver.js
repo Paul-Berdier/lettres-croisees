@@ -100,11 +100,12 @@ function buildTrie(words) {
 
 /**
  * @param {Iterable<string>} words mots normalisés (A–Z, 2 à 15 lettres), par exemple dictionary.words()
- * @param {{ maxCandidates?: number }} [options] nombre maximal de coups renvoyés par generate()
+ * @param {{ maxCandidates?: number }} [options] nombre maximal de coups renvoyés par generate().
+ *   Au-delà, tout le plateau est quand même parcouru et seuls les meilleurs scores sont gardés.
  */
 export function createSolver(words, { maxCandidates = 20000 } = {}) {
   const { count, firstChild, nextSib, letter, terminal, childMask } = buildTrie(words);
-  const limit = Math.max(1, maxCandidates);
+  const limit = Math.max(1, Math.floor(maxCandidates));
 
   const childOf = (node, code) => {
     let child = firstChild[node];
@@ -113,7 +114,11 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
   };
 
   /**
-   * Tous les coups jouables (dans la limite de maxCandidates), dans l'ordre où ils sont trouvés.
+   * Tous les coups jouables, dans l'ordre où ils sont trouvés.
+   *
+   * S'il y en a plus que maxCandidates (cela arrive avec deux jokers), on garde les coups
+   * aux meilleurs scores, quelle que soit leur place sur le plateau (à score égal, les premiers
+   * trouvés), plus le meilleur coup sans joker, dont le niveau « fort » a besoin.
    *
    * @param {Array<Array<null|{letter:string, blank?:boolean}>>} board plateau de Game
    * @param {string[]} rackLetters lettres du chevalet, 'A' à 'Z' ou '?' pour un joker
@@ -158,7 +163,33 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
 
     const maxTiles = Math.min(RACK_SIZE, rackCount);
     const singles = new Set();
-    let full = false;
+
+    // Coups gardés. Une fois la limite atteinte, `out` devient un tas dont la racine est le
+    // coup le moins intéressant : le plus petit score, et à score égal le dernier trouvé.
+    // `seqs[i]` est le rang de découverte de `out[i]`, pour rendre les coups dans cet ordre.
+    const seqs = [];
+    let heap = false;
+    let found = 0;
+    /** Meilleur coup sans joker (le premier trouvé à score égal), gardé même hors du tas. */
+    let bestPlain = null;
+    let bestPlainScore = -1;
+    let bestPlainSeq = -1;
+
+    const worse = (a, b) => out[a].score < out[b].score || (out[a].score === out[b].score && seqs[a] > seqs[b]);
+
+    function siftDown(i) {
+      const size = out.length;
+      for (;;) {
+        const left = 2 * i + 1;
+        if (left >= size) return;
+        const right = left + 1;
+        const child = right < size && worse(right, left) ? right : left;
+        if (!worse(child, i)) return;
+        [out[i], out[child]] = [out[child], out[i]];
+        [seqs[i], seqs[child]] = [seqs[child], seqs[i]];
+        i = child;
+      }
+    }
 
     // État de la passe en cours.
     let G = H;
@@ -230,18 +261,14 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
       }
     }
 
-    function record(end) {
-      let mainSum = 0;
-      let mainMul = 1;
-      let crossTotal = 0;
+    /** Construit l'objet du coup posé entre wordStart et end, dont record() a déjà calculé les scores. */
+    function buildMove(end, score, mainScore, bingo) {
       let mainWord = '';
       const placements = [];
       const words = [null];
-      let key = -1;
       for (let c = wordStart; c < end; c++) {
         const i = rowBase + c;
         if (G[i] >= 0) {
-          mainSum += GV[i];
           mainWord += CHARS[G[i]];
           continue;
         }
@@ -249,32 +276,79 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
         const blank = newBlank[c] === 1;
         const realRow = transposed ? c : row;
         const realCol = transposed ? row : c;
-        const p = realRow * N + realCol;
-        const value = (blank ? 0 : VALUES[code]) * LETTER_MUL[p];
-        const wordMul = WORD_MUL[p];
-        mainSum += value;
-        mainMul *= wordMul;
         const ch = CHARS[code];
         mainWord += ch;
         placements.push({ row: realRow, col: realCol, letter: ch, blank });
         if (crossScore[i] >= 0) {
-          const score = (crossScore[i] + value) * wordMul;
-          crossTotal += score;
-          words.push({ word: crossBefore[i] + ch + crossAfter[i], score });
+          const p = realRow * N + realCol;
+          const value = (blank ? 0 : VALUES[code]) * LETTER_MUL[p];
+          words.push({ word: crossBefore[i] + ch + crossAfter[i], score: (crossScore[i] + value) * WORD_MUL[p] });
         }
+      }
+      words[0] = { word: mainWord, score: mainScore };
+      return { placements, score, words, bingo };
+    }
+
+    function record(end) {
+      // Score et clé d'abord, sans rien allouer : la plupart des coups refusés par le tas s'arrêtent ici.
+      let mainSum = 0;
+      let mainMul = 1;
+      let crossTotal = 0;
+      let tiles = 0;
+      let blanks = 0;
+      let key = -1;
+      for (let c = wordStart; c < end; c++) {
+        const i = rowBase + c;
+        if (G[i] >= 0) {
+          mainSum += GV[i];
+          continue;
+        }
+        const code = newLetter[c];
+        const blank = newBlank[c] === 1;
+        const p = transposed ? c * N + row : rowBase + c;
+        const value = (blank ? 0 : VALUES[code]) * LETTER_MUL[p];
+        const wordMul = WORD_MUL[p];
+        mainSum += value;
+        mainMul *= wordMul;
+        if (crossScore[i] >= 0) crossTotal += (crossScore[i] + value) * wordMul;
+        tiles++;
+        if (blank) blanks++;
         key = p * 64 + code * 2 + (blank ? 1 : 0);
       }
       // Un coup d'une seule lettre peut être trouvé dans les deux sens : on garde le premier,
       // celui où le mot principal est horizontal, comme le fait analyzeMove.
-      if (placements.length === 1) {
+      if (tiles === 1) {
         if (singles.has(key)) return;
         singles.add(key);
       }
+      const bingo = tiles === RACK_SIZE;
       const mainScore = mainSum * mainMul;
-      words[0] = { word: mainWord, score: mainScore };
-      const bingo = placements.length === RACK_SIZE;
-      out.push({ placements, score: mainScore + crossTotal + (bingo ? BINGO_BONUS : 0), words, bingo });
-      if (out.length >= limit) full = true;
+      const score = mainScore + crossTotal + (bingo ? BINGO_BONUS : 0);
+      const seq = found++;
+      const newBestPlain = blanks === 0 && score > bestPlainScore;
+      // Tas plein : un nouveau coup n'entre que s'il bat strictement la racine (à score égal,
+      // il a été trouvé après elle).
+      const accepted = !heap || score > out[0].score;
+      if (!accepted && !newBestPlain) return;
+      const move = buildMove(end, score, mainScore, bingo);
+      if (newBestPlain) {
+        bestPlain = move;
+        bestPlainScore = score;
+        bestPlainSeq = seq;
+      }
+      if (!accepted) return;
+      if (!heap) {
+        out.push(move);
+        seqs.push(seq);
+        if (out.length === limit) {
+          heap = true;
+          for (let i = (limit >> 1) - 1; i >= 0; i--) siftDown(i);
+        }
+        return;
+      }
+      out[0] = move;
+      seqs[0] = seq;
+      siftDown(0);
     }
 
     function extendRight(c, node) {
@@ -284,7 +358,7 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
         return;
       }
       if (c > anchor && terminal[node]) record(c);
-      if (c >= N || full || placed >= maxTiles) return;
+      if (c >= N || placed >= maxTiles) return;
       const blanks = rack[BLANK_SLOT];
       const mask = cross[rowBase + c] & childMask[node] & (blanks > 0 ? ALL_LETTERS : rackMask);
       if (mask === 0) return;
@@ -301,7 +375,6 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
           placed--;
           newLetter[c] = -1;
           if (rack[code]++ === 0) rackMask |= bit;
-          if (full) return;
         }
         if (blanks > 0) {
           rack[BLANK_SLOT]--;
@@ -313,7 +386,6 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
           newLetter[c] = -1;
           newBlank[c] = 0;
           rack[BLANK_SLOT]++;
-          if (full) return;
         }
       }
     }
@@ -331,7 +403,7 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
         newLetter[start + k] = -1;
         newBlank[start + k] = 0;
       }
-      if (room === 0 || full) return;
+      if (room === 0) return;
       const blanks = rack[BLANK_SLOT];
       const mask = childMask[node] & (blanks > 0 ? ALL_LETTERS : rackMask);
       if (mask === 0) return;
@@ -349,7 +421,6 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
           placed--;
           leftLength--;
           if (rack[code]++ === 0) rackMask |= bit;
-          if (full) return;
         }
         if (blanks > 0) {
           rack[BLANK_SLOT]--;
@@ -361,7 +432,6 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
           placed--;
           leftLength--;
           rack[BLANK_SLOT]++;
-          if (full) return;
         }
       }
     }
@@ -383,9 +453,9 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
         }
       }
       computeCrossChecks();
-      for (row = 0; row < N && !full; row++) {
+      for (row = 0; row < N; row++) {
         rowBase = row * N;
-        for (anchor = 0; anchor < N && !full; anchor++) {
+        for (anchor = 0; anchor < N; anchor++) {
           const i = rowBase + anchor;
           if (!anchors[i] || cross[i] === 0) continue;
           if (anchor > 0 && G[i - 1] >= 0) {
@@ -415,13 +485,20 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
     }
 
     runPass();
-    if (!full) {
-      G = V;
-      GV = VV;
-      transposed = true;
-      runPass();
+    G = V;
+    GV = VV;
+    transposed = true;
+    runPass();
+    if (!heap) return out;
+
+    // Plafond atteint : le meilleur coup sans joker prend la place de la racine s'il a été écarté
+    // (la racine n'est jamais le meilleur coup dès que la limite dépasse 1).
+    if (bestPlain && limit > 1 && !out.includes(bestPlain)) {
+      out[0] = bestPlain;
+      seqs[0] = bestPlainSeq;
     }
-    return out;
+    const order = Array.from(out.keys()).sort((a, b) => seqs[a] - seqs[b]);
+    return order.map((i) => out[i]);
   }
 
   return { nodeCount: count, generate };
