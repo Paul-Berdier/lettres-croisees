@@ -28,7 +28,10 @@ const STATUSES = ['lobby', 'playing', 'ended'];
 const GAME_STATUSES = ['playing', 'ended'];
 const QUARANTINE_DIR = 'corrompus';
 const QUARANTINE_KEEP = 20;
-/** Au-delà, un fichier est trop vieux pour être restauré (le nettoyage l'aurait supprimé). */
+/**
+ * Au-delà de cette inactivité, temps d'arrêt compris, un salon n'est pas restauré : le
+ * nettoyage l'aurait supprimé.
+ */
 const MAX_AGE_PLAYING_MS = 6 * 3600_000;
 const MAX_AGE_OTHER_MS = 30 * 60_000;
 const ERROR_LOG_INTERVAL_MS = 30_000;
@@ -84,6 +87,7 @@ export function validateRoomData(room, expectedCode) {
   }
   if (room.chat !== undefined && !Array.isArray(room.chat)) fail('discussion invalide');
   if (room.turnRemainingMs != null && !Number.isFinite(room.turnRemainingMs)) fail('temps de tour invalide');
+  if (room.idleMs != null && !(Number.isFinite(room.idleMs) && room.idleMs >= 0)) fail('durée d’inactivité invalide');
 
   if (room.game == null) {
     if (room.status !== 'lobby') fail('partie absente');
@@ -415,7 +419,7 @@ export class RoomStore {
    * Lit les salons sauvegardés, au démarrage, de façon synchrone. Ne lève jamais d'erreur :
    * avec un volume, un plantage au démarrage serait une coupure du service.
    * - fichier d'un format plus récent : laissé en place (retour à une ancienne version) ;
-   * - fichier trop ancien : supprimé ;
+   * - salon inactif depuis trop longtemps (inactivité sauvegardée et temps d'arrêt) : supprimé ;
    * - fichier illisible ou incohérent : déplacé dans `corrompus/` (20 au plus).
    * @returns {{rooms: object[], quarantined: number, skipped: number, expired: number}}
    */
@@ -478,8 +482,10 @@ export class RoomStore {
         else result.skipped += 1;
         continue;
       }
+      // Âge : inactivité au moment de la sauvegarde, plus le temps écoulé depuis. La seule date
+      // du fichier ne suffit pas : chaque arrêt réécrit tous les salons, même abandonnés.
       const maxAge = room.status === 'playing' ? MAX_AGE_PLAYING_MS : MAX_AGE_OTHER_MS;
-      if (bootNow - savedAt > maxAge) {
+      if (bootNow - savedAt + (room.idleMs ?? 0) > maxAge) {
         try {
           fs.rmSync(file, { force: true });
         } catch {

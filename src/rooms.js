@@ -297,6 +297,8 @@ export class Room {
   /**
    * Instantané du salon pour la sauvegarde. Les jetons de reprise sont gardés (ils permettent
    * de reprendre sa place), mais pas les connexions, le minuteur ni l'adresse du créateur.
+   * `idleMs` est le temps déjà passé sans activité ni joueur connecté, celui que compte le
+   * nettoyage : il vaut 0 tant que quelqu'un est là.
    */
   toJSON(now) {
     const at = typeof now === 'number' ? now : this.now();
@@ -308,6 +310,7 @@ export class Room {
       settings: { ...this.settings },
       chat: this.chat.map((message) => ({ ...message })),
       turnRemainingMs: this.turnDeadline ? Math.max(0, this.turnDeadline - at) : null,
+      idleMs: this.connectedCount > 0 ? 0 : Math.max(0, at - this.updatedAt),
       game: this.game?.toJSON() ?? null,
     };
   }
@@ -316,6 +319,8 @@ export class Room {
    * Recrée un salon sauvegardé. Au démarrage, tout le monde est considéré comme parti à
    * `bootNow` : les délais de grâce (tour d'un absent, places d'attente) repartent de zéro,
    * et le temps d'arrêt du serveur n'est pas décompté du tour en cours.
+   * L'inactivité déjà écoulée (`idleMs`) est reprise, sans le temps d'arrêt : un salon
+   * abandonné est supprimé au bout du même temps, même si le serveur redémarre entre-temps.
    */
   static fromJSON(data, deps, bootNow = deps.now()) {
     const room = new Room({ ...deps, code: data.code });
@@ -336,7 +341,8 @@ export class Room {
     if (room.status !== 'lobby' && !room.game) throw new GameError('Partie sauvegardée manquante.');
     if (room.status === 'lobby') room.game = null;
     for (const p of room.players) room.offlineSince.set(p.id, bootNow);
-    room.updatedAt = bootNow;
+    // Sans cela, chaque redémarrage remettrait à zéro le délai de nettoyage des salons abandonnés.
+    room.updatedAt = bootNow - (Number.isFinite(data.idleMs) ? Math.max(0, data.idleMs) : 0);
     if (room.status === 'playing' && room.game.status === 'ended') room.status = 'ended';
     const full = room.settings.turnSeconds * 1000;
     if (room.status === 'playing' && full > 0) {

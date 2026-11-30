@@ -305,6 +305,8 @@ test('validation : conservation des lettres, joueurs et réglages', () => {
     [/nombre de joueurs invalide/, (r) => r.players.push(...r.players.slice(0, 2).map((p, i) => ({ ...p, id: `x${i}`, token: `y${i}` })))],
     [/joueur invalide/, (r) => delete r.players[0].token],
     [/durée de tour invalide/, (r) => (r.settings.turnSeconds = 42)],
+    [/inactivité invalide/, (r) => (r.idleMs = -1)],
+    [/inactivité invalide/, (r) => (r.idleMs = 'longtemps')],
     [/état du salon invalide/, (r) => (r.status = 'pause')],
     [/plateau invalide/, (r) => r.game.board.pop()],
     [/joueur courant invalide/, (r) => (r.game.currentIndex = 7)],
@@ -326,10 +328,94 @@ test('les sauvegardes trop anciennes sont supprimées au démarrage', (t) => {
   writeDoc(dir, 'KKKKK.json', snapshotDoc('KKKKK', { savedAt: bootNow - 31 * 60_000, status: 'lobby' }));
   writeDoc(dir, 'LLLLL.json', snapshotDoc('LLLLL', { savedAt: bootNow - 20 * 60_000, status: 'lobby' }));
   writeDoc(dir, 'MMMMM.json', snapshotDoc('MMMMM', { savedAt: bootNow - 31 * 60_000, status: 'ended' }));
+  // L'âge compte l'inactivité déjà écoulée à la sauvegarde, pas seulement la date du fichier :
+  // chaque arrêt réécrit tous les salons, même ceux que personne n'utilise plus.
+  const idleBefore = (doc, ms) => {
+    doc.room.idleMs = ms;
+    return doc;
+  };
+  writeDoc(dir, 'NNNNN.json', idleBefore(snapshotDoc('NNNNN', { savedAt: bootNow - 2 * 3600_000 }), 4.5 * 3600_000));
+  writeDoc(dir, 'RRRRR.json', idleBefore(snapshotDoc('RRRRR', { savedAt: bootNow - 3600_000 }), 4 * 3600_000));
+  writeDoc(dir, 'SSSSS.json', idleBefore(snapshotDoc('SSSSS', { savedAt: bootNow - 5 * 60_000, status: 'lobby' }), 26 * 60_000));
+  // Un fichier sans ce champ compte zéro.
+  const noIdle = snapshotDoc('TTTTT', { savedAt: bootNow - 5 * 3600_000 });
+  delete noIdle.room.idleMs;
+  writeDoc(dir, 'TTTTT.json', noIdle);
   const result = new RoomStore({ dir, logger: captureLogger() }).loadAll(bootNow);
-  assert.deepEqual(result.rooms.map((r) => r.code).sort(), ['HHHHH', 'LLLLL']);
-  assert.equal(result.expired, 3);
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['HHHHH.json', 'LLLLL.json']);
+  assert.deepEqual(result.rooms.map((r) => r.code).sort(), ['HHHHH', 'LLLLL', 'RRRRR', 'TTTTT']);
+  assert.equal(result.expired, 5);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['HHHHH.json', 'LLLLL.json', 'RRRRR.json', 'TTTTT.json']);
+});
+
+test('l’inactivité sauvegardée ne compte que le temps sans joueur connecté, et elle est reprise', () => {
+  const clock = fakeClock();
+  const manager = managerOn(clock);
+  const { room, player: host } = manager.create('Hôte');
+  clock.advance(25 * 60_000);
+  assert.equal(room.toJSON().idleMs, 25 * 60_000);
+  room.connect(host.id);
+  clock.advance(25 * 60_000);
+  assert.equal(room.toJSON().idleMs, 0, 'un joueur connecté : le salon est en activité');
+  room.disconnect(host.id);
+  clock.advance(60_000);
+  assert.equal(room.toJSON().idleMs, 60_000);
+
+  const data = JSON.parse(JSON.stringify(room.toJSON()));
+  const boot = fakeClock(clock.now() + 3_600_000);
+  const after = managerOn(boot);
+  after.restore([data, { ...data, code: 'ZZZZZ', idleMs: undefined }], boot.now());
+  assert.equal(after.find(data.code).updatedAt, boot.now() - 60_000, 'l’arrêt du serveur n’est pas décompté');
+  assert.equal(after.find('ZZZZZ').updatedAt, boot.now(), 'sans ce champ, l’inactivité repart de zéro');
+});
+
+test('un salon abandonné disparaît après 6 h sans activité, même si le serveur redémarre entre-temps', async (t) => {
+  const dir = tempDir(t);
+  const clock = fakeClock(1_000_000_000);
+  const logger = captureLogger();
+  // Démarrage sur le dossier, comme createGameServer : lecture des fichiers puis restauration.
+  const boot = () => {
+    const store = new RoomStore({ dir, logger, now: clock.now, debounceMs: 5 });
+    const loaded = store.loadAll(clock.now());
+    const manager = managerOn(clock, { store });
+    manager.restore(loaded.rooms, clock.now());
+    return { store, manager };
+  };
+  // Arrêt propre, comme server.close() : chaque salon ouvert est réécrit.
+  const stop = async ({ store, manager }) => {
+    store.snapshotAll();
+    store.closed = true;
+    manager.disposeAll();
+    await store.drain();
+  };
+
+  let server = boot();
+  const { room, player: host } = server.manager.create('Hôte');
+  server.manager.join(room.code, 'Invité');
+  room.start(host.id, seededRandom(5)); // partie sans chronomètre, où personne ne revient
+  await server.store.flush();
+  const file = path.join(dir, `${room.code}.json`);
+
+  // Un redémarrage toutes les 2 h, avec 1 min d'arrêt : l'inactivité s'additionne.
+  for (let restart = 1; restart <= 2; restart++) {
+    clock.advance(2 * 3600_000);
+    server.manager.sweep();
+    assert.ok(server.manager.find(room.code));
+    await stop(server);
+    clock.advance(60_000);
+    server = boot();
+    assert.ok(server.manager.find(room.code), `salon restauré au redémarrage ${restart}`);
+  }
+
+  clock.advance(2 * 3600_000 - 60_000);
+  server.manager.sweep();
+  assert.ok(server.manager.find(room.code), '5 h 59 sans activité, arrêts non comptés : le salon reste');
+  clock.advance(2 * 60_000);
+  server.manager.sweep();
+  assert.equal(server.manager.find(room.code), null, 'plus de 6 h sans activité : le salon est supprimé');
+  await server.store.drain();
+  assert.equal(fs.existsSync(file), false, 'son fichier est effacé');
+  await stop(server);
+  assertNoSecrets(logger, room.players.map((p) => p.token));
 });
 
 test('corrompus/ ne garde que les 20 fichiers les plus récents', (t) => {

@@ -76,9 +76,10 @@ redéploiements, redémarrages et plantages.
   temporaire, synchronisation sur disque, puis renommage. Les modifications sont
   regroupées (200 ms) et les écritures d'un même salon restent dans l'ordre.
 - **Contenu.** Joueurs et jetons de reprise (nécessaires pour reprendre sa place),
-  réglages, discussion, temps de tour restant et partie complète : plateau, sac dans
-  son ordre, chevalets, scores, historique. Ni les connexions, ni l'adresse IP du
-  créateur. Les jetons ne sont jamais écrits dans le journal.
+  réglages, discussion, temps de tour restant, temps déjà passé sans activité ni
+  joueur connecté (`idleMs`) et partie complète : plateau, sac dans son ordre,
+  chevalets, scores, historique. Ni les connexions, ni l'adresse IP du créateur. Les
+  jetons ne sont jamais écrits dans le journal.
 - **Format versionné.** `FORMAT` et des migrations `MIGRATIONS[n]` (format n vers
   n + 1). Un champ facultatif ajouté plus tard, avec une valeur par défaut au
   chargement, ne demande pas de changement de format. Un fichier d'un format plus
@@ -86,14 +87,18 @@ redéploiements, redémarrages et plantages.
   `test/fixtures/salon-v1.json` doit toujours se charger.
 - **Restauration.** Chaque fichier est vérifié (code, joueurs, réglages, plateau
   15×15, conservation exacte des 102 lettres). Un fichier invalide va dans
-  `corrompus/` (les 20 plus récents sont gardés) ; une sauvegarde trop ancienne
-  (6 h pour une partie en cours, 30 min sinon) est supprimée. Rien de tout cela
+  `corrompus/` (les 20 plus récents sont gardés) ; un salon inactif depuis trop
+  longtemps (6 h pour une partie en cours, 30 min sinon, en comptant l'inactivité
+  sauvegardée et le temps d'arrêt) est supprimé. La date du fichier seule ne suffit
+  pas : chaque arrêt réécrit tous les salons, même abandonnés. Rien de tout cela
   n'empêche le démarrage.
 - **Règles de reprise.** Tous les joueurs sont considérés comme partis au démarrage :
   les délais de grâce (45 s avant de passer le tour d'un absent, 3 min avant de
   libérer une place d'attente) repartent de zéro. Le temps de tour restant est
   repris tel qu'il était, au moins 30 s et au plus un tour complet : la coupure
-  n'est pas décomptée.
+  n'est pas décomptée. L'inactivité déjà écoulée est reprise elle aussi, sans le
+  temps d'arrêt : un salon abandonné est supprimé par le nettoyage après 6 h sans
+  activité au total, même si le serveur redémarre plusieurs fois entre-temps.
 - **Arrêt.** Le serveur annonce `serveur:arret` aux clients, attend 250 ms,
   sauvegarde chaque salon avant d'arrêter les minuteurs, ferme les connexions puis
   attend la fin des écritures. Après 8 s, l'arrêt est forcé (code 1).

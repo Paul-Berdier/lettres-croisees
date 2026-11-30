@@ -39,6 +39,7 @@
       }
     ],
     "turnRemainingMs": 105000,
+    "idleMs": 15000,
     "game": {
       "board": [
         [

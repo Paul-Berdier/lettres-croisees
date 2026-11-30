@@ -55,10 +55,11 @@ npm test
 
 Par défaut, en local, les salons ne vivent qu'en mémoire : rien n'est écrit sur le disque. Pour
 essayer la sauvegarde (reprise des parties après un redémarrage), indiquez un dossier avec
-`STATE_DIR`, par exemple `.state` (dossier local, à ne pas versionner) :
+`STATE_DIR`. Choisissez-le hors du dépôt : les fichiers de salon contiennent les jetons de reprise
+des joueurs, et un dossier placé dans le dépôt partirait avec `git add .` ou `railway up`.
 
 ```powershell
-$env:STATE_DIR = '.state'
+$env:STATE_DIR = "$env:TEMP\lettres-croisees-salons"
 npm start
 ```
 
