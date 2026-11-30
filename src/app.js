@@ -9,14 +9,29 @@ import { RoomManager, TURN_DURATIONS, SKIP_GRACE_MS } from './rooms.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-/** Identifie le client derrière le proxy de Railway (sert seulement à limiter les abus). */
-function clientKeyOf(socket) {
-  const headers = socket.handshake.headers;
-  const real = headers['x-real-ip'];
-  if (typeof real === 'string' && real.trim()) return real.trim();
-  const forwarded = headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
-  return socket.handshake.address;
+/**
+ * Identifie le client, uniquement pour limiter les abus (création de salons).
+ *
+ * Les en-têtes de proxy sont fournis par le client et donc falsifiables, sauf si un proxy de
+ * confiance les réécrit. Le proxy d'entrée de Railway remplace `X-Real-IP` par l'adresse réelle
+ * du visiteur : on ne lit cet en-tête que si `trustProxy` est activé (exécution sur Railway ou
+ * TRUST_PROXY=1). `X-Forwarded-For` n'est jamais utilisé, son contenu varie selon les proxys.
+ * Sans proxy de confiance, on prend l'adresse de la connexion TCP.
+ */
+export function clientKeyOf(handshake, { trustProxy = false } = {}) {
+  if (trustProxy) {
+    const real = handshake.headers?.['x-real-ip'];
+    if (typeof real === 'string' && real.trim()) return real.trim();
+  }
+  return handshake.address || null;
+}
+
+/** Adresse tronquée pour les journaux (pas d'adresse complète conservée). */
+export function maskAddress(address) {
+  if (!address) return 'inconnue';
+  const v4 = address.replace(/^::ffff:/, '').match(/^(\d+\.\d+)\.\d+\.\d+$/);
+  if (v4) return `${v4[1]}.x.x`;
+  return `${address.split(':').slice(0, 2).join(':')}:…`;
 }
 
 /** Limite simple du nombre d'événements par connexion et par fenêtre de temps. */
@@ -34,7 +49,7 @@ function rateLimiter(limit, windowMs) {
   };
 }
 
-export function createGameServer({ dictionary, random, logger = console } = {}) {
+export function createGameServer({ dictionary, random, logger = console, trustProxy = false, roomOptions = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -61,7 +76,7 @@ export function createGameServer({ dictionary, random, logger = console } = {}) 
     }
   };
 
-  const rooms = new RoomManager({ isWord: dictionary.has, random, onUpdate: broadcast });
+  const rooms = new RoomManager({ isWord: dictionary.has, random, onUpdate: broadcast, ...roomOptions });
   const sweeper = setInterval(() => {
     for (const room of rooms.sweep()) broadcast(room);
   }, 30_000);
@@ -137,7 +152,9 @@ export function createGameServer({ dictionary, random, logger = console } = {}) 
     };
 
     on('room:create', ({ name }) => {
-      const { room, player } = rooms.create(name, { clientKey: clientKeyOf(socket) });
+      const clientKey = clientKeyOf(socket.handshake, { trustProxy });
+      const { room, player } = rooms.create(name, { clientKey });
+      logger.info?.(`Salon ${room.code} créé (client ${maskAddress(clientKey)}, ${rooms.size} salons ouverts)`);
       const previous = leaveCurrent();
       if (previous) rooms.discardIfAbandoned(previous.room, previous.playerId);
       return enter(room, player);

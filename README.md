@@ -67,6 +67,12 @@ Réglages conseillés pour le service :
 - contrôle de santé : chemin `/health` ;
 - **une seule instance** (les parties sont gardées en mémoire du serveur).
 
+Les limites anti-abus (création de salons) s'appliquent par adresse IP. Sur Railway, le serveur
+lit l'en-tête `X-Real-IP`, que le proxy de Railway réécrit avec l'adresse réelle du visiteur.
+Ailleurs, il utilise l'adresse de la connexion. Derrière un autre proxy qui réécrit `X-Real-IP`,
+définissez `TRUST_PROXY=1`. Sans un tel proxy, n'activez pas cette option : l'en-tête serait
+falsifiable.
+
 Les parties en cours sont perdues lors d'un redéploiement ou d'un redémarrage du service.
 
 ## Organisation du code

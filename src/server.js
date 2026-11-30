@@ -5,11 +5,15 @@ const started = Date.now();
 const dictionary = loadDictionary();
 console.log(`Dictionnaire chargé : ${dictionary.size.toLocaleString('fr-FR')} mots (${Date.now() - started} ms)`);
 
-const { httpServer, close } = createGameServer({ dictionary });
+// Derrière le proxy de Railway (qui réécrit X-Real-IP), on peut lire l'adresse du visiteur.
+// TRUST_PROXY=1 ou 0 force le choix, par exemple derrière un autre proxy de confiance.
+const trustProxy = process.env.TRUST_PROXY ? process.env.TRUST_PROXY === '1' : Boolean(process.env.RAILWAY_ENVIRONMENT_ID);
+
+const { httpServer, close } = createGameServer({ dictionary, trustProxy });
 const port = Number(process.env.PORT) || 3000;
 
 httpServer.listen(port, '0.0.0.0', () => {
-  console.log(`Lettres Croisées en écoute sur le port ${port}`);
+  console.log(`Lettres Croisées en écoute sur le port ${port} (proxy de confiance : ${trustProxy ? 'oui' : 'non'})`);
 });
 
 let stopping = false;

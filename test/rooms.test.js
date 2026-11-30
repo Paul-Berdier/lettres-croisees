@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RoomManager, cleanName, SKIP_GRACE_MS, LOBBY_SEAT_MS } from '../src/rooms.js';
+import { RoomManager, cleanName, SKIP_GRACE_MS, LOBBY_SEAT_MS, OPEN_LOBBY_LIMIT, CREATE_LIMIT } from '../src/rooms.js';
 import { seededRandom } from '../src/game/random.js';
 
 function fakeClock() {
@@ -147,7 +147,12 @@ test('pas de libération de place pendant une partie', () => {
 
 test('la création de salons est limitée par client', () => {
   const { manager } = setup();
-  for (let i = 0; i < 20; i++) manager.create('Hôte', { clientKey: '1.2.3.4' });
+  // Chaque salon est quitté aussitôt : seule la limite de fréquence s'applique.
+  for (let i = 0; i < CREATE_LIMIT; i++) {
+    const { room, player } = manager.create('Hôte', { clientKey: '1.2.3.4' });
+    room.removePlayer(player.id);
+    manager.sweep();
+  }
   assert.throws(() => manager.create('Hôte', { clientKey: '1.2.3.4' }), /Réessayez/);
   assert.doesNotThrow(() => manager.create('Hôte', { clientKey: '5.6.7.8' }));
 });
@@ -199,4 +204,21 @@ test('les salons inactifs sans joueur connecté sont supprimés', () => {
   manager.sweep();
   assert.equal(manager.size, 0);
   assert.throws(() => manager.get(room.code), /introuvable/);
+});
+
+test('un client ne peut pas garder trop de salons d’attente ouverts', () => {
+  const { manager } = setup();
+  for (let i = 0; i < OPEN_LOBBY_LIMIT; i++) manager.create('Hôte', { clientKey: '9.9.9.9' });
+  assert.throws(() => manager.create('Hôte', { clientKey: '9.9.9.9' }), /salons d’attente ouverts/);
+  assert.doesNotThrow(() => manager.create('Hôte', { clientKey: '8.8.8.8' }));
+});
+
+test('un salon lancé ne compte plus parmi les salons d’attente du client', () => {
+  const { manager } = setup();
+  const created = [];
+  for (let i = 0; i < OPEN_LOBBY_LIMIT; i++) created.push(manager.create('Hôte', { clientKey: '9.9.9.9' }));
+  const { room, player } = created[0];
+  manager.join(room.code, 'Invité');
+  room.start(player.id);
+  assert.doesNotThrow(() => manager.create('Hôte', { clientKey: '9.9.9.9' }));
 });

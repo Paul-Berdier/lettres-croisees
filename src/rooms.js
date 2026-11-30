@@ -13,8 +13,10 @@ export const SKIP_GRACE_MS = 45_000;
 /** Une place de salon d'attente est libérée après ce délai hors ligne. */
 export const LOBBY_SEAT_MS = 3 * 60_000;
 /** Salons créés au plus par client (adresse IP) et par fenêtre de temps. */
-const CREATE_LIMIT = 20;
+export const CREATE_LIMIT = 20;
 const CREATE_WINDOW_MS = 10 * 60_000;
+/** Salons d'attente ouverts en même temps au plus par client. */
+export const OPEN_LOBBY_LIMIT = 8;
 
 /** Retire les caractères de contrôle, de mise en forme (sans largeur, bidi) et non attribués. */
 export function cleanName(raw) {
@@ -300,6 +302,8 @@ export class RoomManager {
     random,
     onUpdate,
     maxRooms = 1000,
+    createLimit = CREATE_LIMIT,
+    openLobbyLimit = OPEN_LOBBY_LIMIT,
     timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t) },
   }) {
     this.isWord = isWord;
@@ -307,16 +311,26 @@ export class RoomManager {
     this.random = random;
     this.onUpdate = onUpdate;
     this.maxRooms = maxRooms;
+    this.createLimit = createLimit;
+    this.openLobbyLimit = openLobbyLimit;
     this.timers = timers;
     this.rooms = new Map();
     this.creations = new Map();
+  }
+
+  #openLobbiesOf(clientKey) {
+    let count = 0;
+    for (const room of this.rooms.values()) {
+      if (room.creatorKey === clientKey && room.status === 'lobby') count += 1;
+    }
+    return count;
   }
 
   #allowCreation(clientKey) {
     if (!clientKey) return true;
     const now = this.now();
     const recent = (this.creations.get(clientKey) ?? []).filter((t) => now - t < CREATE_WINDOW_MS);
-    if (recent.length >= CREATE_LIMIT) {
+    if (recent.length >= this.createLimit) {
       this.creations.set(clientKey, recent);
       return false;
     }
@@ -334,8 +348,15 @@ export class RoomManager {
     throw new GameError('Impossible de créer un salon pour le moment.');
   }
 
+  /**
+   * @param {string} name pseudo de l'hôte
+   * @param {{clientKey?: string}} [options] identifiant du client (adresse IP fiable), pour les limites
+   */
   create(name, { clientKey } = {}) {
     cleanName(name);
+    if (clientKey && this.#openLobbiesOf(clientKey) >= this.openLobbyLimit) {
+      throw new GameError('Vous avez déjà plusieurs salons d’attente ouverts. Lancez ou quittez-en un d’abord.');
+    }
     if (!this.#allowCreation(clientKey)) {
       throw new GameError('Vous avez créé beaucoup de salons d’affilée. Réessayez dans quelques minutes.');
     }
@@ -350,6 +371,7 @@ export class RoomManager {
       onUpdate: this.onUpdate,
       timers: this.timers,
     });
+    room.creatorKey = clientKey ?? null;
     const player = room.addPlayer(name);
     this.rooms.set(room.code, room);
     return { room, player };
