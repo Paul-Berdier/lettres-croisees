@@ -1,0 +1,342 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { GRAMMALECTE_FILE, MORPHALOU_FILE, WIKTIONNAIRE_FILE, readGzWordFile } from '../src/dictionary.js';
+import {
+  HeaderError,
+  SOURCES,
+  conjugatedForm,
+  dropProperNounHomographs,
+  fileHeader,
+  filterGrammalecte,
+  filterMorphalou,
+  filterWiktionnaire,
+  formProblem,
+  frenchSort,
+  gzipLexicon,
+  main,
+  requireSecondSourceForShortWords,
+} from '../scripts/build-lexiques.mjs';
+
+/*
+ * Tests de l'outil de mainteneur sur de petits extraits synthétiques des trois sources
+ * (test/fixtures/lexiques/), qui reprennent leur format et un cas de chaque filtre.
+ */
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = path.join(ROOT, 'scripts', 'build-lexiques.mjs');
+const FIXTURES = path.join(ROOT, 'test', 'fixtures', 'lexiques');
+const GRAMMALECTE_TXT = path.join(FIXTURES, 'grammalecte-extrait.txt');
+const MORPHALOU_TXT = path.join(FIXTURES, 'morphalou-extrait.txt');
+const WIKTIONNAIRE_ENTRIES = JSON.parse(readFileSync(path.join(FIXTURES, 'wiktionnaire-extrait.json'), 'utf8'));
+const WIKTIONNAIRE_LINES = [...WIKTIONNAIRE_ENTRIES.map((entry) => JSON.stringify(entry)), '{ illisible', ''];
+const BASE = new Set(['MAISON', 'MAISONS', 'AIMER', 'PST', 'PIERRE']);
+
+const lines = (file) => readFileSync(file, 'utf8').split('\n');
+const sorted = (set) => [...set].sort();
+
+const tempDirs = [];
+function tempDir() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lettres-lexiques-'));
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const sink = () => {
+  const out = [];
+  const push = (...args) => out.push(args.join(' '));
+  push.lines = out;
+  return push;
+};
+
+/** Les trois filtres enchaînés dans l'ordre de main(). */
+async function filterAll() {
+  const grammalecte = await filterGrammalecte(lines(GRAMMALECTE_TXT));
+  const wiktionnaire = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto: grammalecte.veto });
+  const morphalou = await filterMorphalou(lines(MORPHALOU_TXT), { grammalecte, wiktionnaire });
+  return { grammalecte, morphalou, wiktionnaire };
+}
+
+test('formProblem : majuscule, longueur, lettres étrangères et mots sans voyelle', () => {
+  assert.equal(formProblem('maison'), null);
+  assert.equal(formProblem('œuf'), null);
+  assert.equal(formProblem('señor'), null);
+  assert.equal(formProblem('pst'), null);
+  assert.equal(formProblem('Paris'), 'majuscule');
+  assert.equal(formProblem('chef-lieu'), 'injouable');
+  assert.equal(formProblem('aujourd’hui'), 'injouable');
+  assert.equal(formProblem('a'), 'injouable');
+  assert.equal(formProblem('anticonstitutionnellement'), 'injouable');
+  assert.equal(formProblem('bō'), 'lettre étrangère');
+  assert.equal(formProblem('psst'), 'sans voyelle');
+  assert.equal(formProblem('kwh'), 'sans voyelle');
+});
+
+test('conjugatedForm : forme simple d’une case de tableau', () => {
+  assert.equal(conjugatedForm('que je lise'), 'lise');
+  assert.equal(conjugatedForm('qu’il/elle/on lise'), 'lise');
+  assert.equal(conjugatedForm("j'aime"), 'aime');
+  assert.equal(conjugatedForm('il/elle/on lit'), 'lit');
+  assert.equal(conjugatedForm('nous traduisîmes'), 'traduisîmes');
+  assert.equal(conjugatedForm('maisons'), 'maisons');
+  assert.equal(conjugatedForm('en pleine forme'), null);
+  assert.equal(conjugatedForm(''), null);
+});
+
+test('frenchSort : ordre alphabétique français, graphies égales départagées', () => {
+  assert.deepEqual(frenchSort(['zèbre', 'été', 'ete', 'abc', 'côte', 'cote', 'coté', 'côté']), [
+    'abc', 'cote', 'coté', 'côte', 'côté', 'ete', 'été', 'zèbre',
+  ]);
+});
+
+test('Grammalecte : étiquettes, notes, formes en « -je » et sous-dictionnaire X', async () => {
+  const { forms, veto, capitalised, properNouns, lemmaPos, report } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
+  assert.deepEqual(sorted(forms), [
+    'aimer', 'aimé', 'big', 'courriel', 'maison', 'maisons', 'pst', 'radio', 'sept', 'ud', 'wu', 'œuf',
+  ]);
+  // Veto : refusé par une étiquette ou une note et gardé par aucune autre ligne.
+  assert.deepEqual(sorted(veto), ['anti', 'etc', 'km', 'qu']);
+  assert.deepEqual(sorted(properNouns), ['google', 'paris', 'paul']);
+  assert.ok(capitalised.has('bahaméen') && capitalised.has('kwh'));
+  assert.ok(lemmaPos.get('aimer').has('v'));
+  assert.equal(report.rows, 28);
+  assert.deepEqual(Object.fromEntries(report.dropped), {
+    majuscule: 5,
+    'note symb': 1,
+    'note abty': 2,
+    'étiquette err': 1,
+    'étiquette pfx': 1,
+    'forme suivie de « -je » (1isg)': 1,
+    'sous-dictionnaire X': 1,
+    'étiquette loc.*': 1,
+    injouable: 1,
+    'sans voyelle': 1,
+    'lettre étrangère': 1,
+  });
+});
+
+test('Grammalecte : un en-tête sans Flexion ni Étiquettes arrête le script', async () => {
+  await assert.rejects(filterGrammalecte(['# rien', 'id\tforme\tétiquette', '1\tchat\tnom']), (error) => {
+    assert.ok(error instanceof HeaderError);
+    assert.deepEqual(error.columns, ['id', 'forme', 'étiquette']);
+    assert.match(error.message, /Colonnes trouvées : id, forme, étiquette/);
+    return true;
+  });
+  await assert.rejects(filterGrammalecte(['# que des commentaires', '']), /\(aucune\)/);
+});
+
+test('Wiktionnaire : natures, catégories, gloses, variantes et formes des tableaux', async () => {
+  const { veto } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
+  const result = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto });
+  assert.deepEqual(sorted(result.forms), [
+    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'coloc', 'désébouriffer',
+    'désébourifferai', 'ej', 'googler', 'googlerai', 'googlé', 'maison', 'maisons', 'paul', 'pauls',
+    'redémascler', 'redémasclâmes', 'traduire', 'traduisîmes', 'wu', 'yo',
+  ]);
+  assert.deepEqual(sorted(result.variants), ['grizzli']);
+  // Les gentilés à majuscule ne sont pas des noms propres au sens de la règle des homographes.
+  assert.deepEqual(sorted(result.properNouns), ['paris', 'paul']);
+  assert.ok(result.capitalised.has('bahaméen'));
+  const dropped = Object.fromEntries(result.report.dropped);
+  assert.equal(result.report.rows, WIKTIONNAIRE_ENTRIES.length + 1);
+  for (const [reason, count] of Object.entries({
+    'JSON illisible': 1,
+    'autre langue': 1,
+    majuscule: 3,
+    'nature prefix': 1,
+    injouable: 1,
+    'lettre étrangère': 1,
+    'entrée « Fautes volontaires en français »': 1,
+    'entrée « Double-flexion figée en français inclusif »': 1,
+    'entrée « Abréviations en français »': 1,
+    'sens « Langage SMS en français »': 1,
+    'sens faute d’orthographe': 2,
+    'sens forme suivie de « -je »': 1,
+    'sens « Français moderne d’avant 1835 »': 1,
+    'sens nom de lettre': 1,
+    'sens gentilé de localité': 2,
+    'graphies : refusées par Grammalecte': 1,
+    'graphies : variantes seulement': 1,
+  })) {
+    assert.equal(dropped[reason], count, reason);
+  }
+  // Avec keepVariants, les variantes sont gardées.
+  const withVariants = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto, keepVariants: true });
+  assert.ok(withVariants.forms.has('grizzli'));
+});
+
+test('Morphalou : bloc lemme reporté, origines, sous-catégories et contrôle par Grammalecte', async () => {
+  const { morphalou } = await filterAll();
+  assert.deepEqual(sorted(morphalou.forms), [
+    'aca', 'aimer', 'aimé', 'désâmer', 'désâmez', 'maison', 'maisons', 'ud', 'wu', 'yo',
+  ]);
+  assert.equal(morphalou.report.rows, 18);
+  assert.deepEqual(Object.fromEntries(morphalou.report.dropped), {
+    'flexion absente de Grammalecte': 1,
+    'origine Lefff seule ou absente': 1,
+    'sous-catégorie abréviation': 1,
+    'locution (catégorie vide)': 1,
+    'connu seulement en capitales': 1,
+    'lemme symbole ou sigle': 1,
+    majuscule: 1,
+    incomplète: 1,
+  });
+  await assert.rejects(filterMorphalou(['texte', 'GRAPHIE;ID'], { grammalecte: {}, wiktionnaire: {} }), HeaderError);
+  await assert.rejects(filterMorphalou(['sans en-tête;du tout'], { grammalecte: {}, wiktionnaire: {} }), /sans en-tête/);
+});
+
+test('règles entre sources : homographes de noms propres, puis mots courts', async () => {
+  const results = await filterAll();
+  const homographs = dropProperNounHomographs(results, BASE);
+  // « paul » (monnaie) et son pluriel, « googlé » (GOOGLE) ; « googler » et « bahaméen » restent.
+  assert.deepEqual(sorted(homographs), ['googlé', 'paul', 'pauls']);
+  for (const form of ['googler', 'googlerai', 'bahaméen']) assert.ok(results.wiktionnaire.forms.has(form), form);
+
+  requireSecondSourceForShortWords(results, BASE);
+  assert.deepEqual(results.grammalecte.report.shortDropped, ['big']);
+  assert.deepEqual(results.morphalou.report.shortDropped, ['aca']);
+  assert.deepEqual(results.wiktionnaire.report.shortDropped, ['ej']);
+  // Deux sources au moins, ou la liste de base : gardés.
+  for (const name of ['grammalecte', 'morphalou', 'wiktionnaire']) assert.ok(results[name].forms.has('wu'), name);
+  assert.ok(results.morphalou.forms.has('yo') && results.wiktionnaire.forms.has('yo'));
+  assert.ok(results.grammalecte.forms.has('ud') && results.grammalecte.forms.has('pst'));
+});
+
+test('fileHeader et gzipLexicon : en-tête complet, fichier reproductible', () => {
+  const header = fileHeader(SOURCES.wiktionnaire, 'abc123', '2026-12-01');
+  assert.ok(header.every((line) => line.startsWith('# ')));
+  const text = header.join('\n');
+  for (const expected of [
+    'Wiktionnaire',
+    'URL : https://kaikki.org/frwiktionary/',
+    "SHA-256 de l'entrée (kaikki.org-dictionary-Francais.jsonl.gz) : abc123",
+    'Licence : CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/legalcode.fr)',
+    'data/licences/CC-BY-SA-4.0.md',
+    'Modifications : extraction des formes simples, filtrage (',
+    '), 2026-12-01',
+  ]) {
+    assert.ok(text.includes(expected), expected);
+  }
+  const gz = gzipLexicon(['# en-tête'], ['abc', 'été']);
+  assert.deepEqual(gz, gzipLexicon(['# en-tête'], ['abc', 'été']));
+  assert.equal(gz.readUInt32LE(4), 0, 'date gzip nulle');
+  assert.equal(gz[9], 3, 'système « Unix »');
+  assert.equal(gunzipSync(gz).toString('utf8'), '# en-tête\nabc\nété\n');
+});
+
+test('main : usage, fichier introuvable, date invalide (code 1)', async () => {
+  const warn = sink();
+  assert.equal(await main([], { warn }), 1);
+  assert.equal(await main(['--grammalecte', GRAMMALECTE_TXT], { warn }), 1);
+  assert.equal(await main(['--inconnu', 'x'], { warn }), 1);
+  assert.match(warn.lines.join('\n'), /Usage/);
+  const args = ['--grammalecte', GRAMMALECTE_TXT, '--morphalou', MORPHALOU_TXT, '--wiktionnaire'];
+  assert.equal(await main([...args, path.join(tmpdir(), 'absent', 'kaikki.jsonl.gz')], { warn }), 1);
+  assert.match(warn.lines.at(-1), /Fichier introuvable \(wiktionnaire\)/);
+  assert.equal(await main([...args, MORPHALOU_TXT, '--date', '1er décembre'], { warn }), 1);
+});
+
+/** Entrées de test sur disque et SOURCES épinglées sur leurs empreintes. */
+function fixtureInputs() {
+  const dir = tempDir();
+  const wiktionnaire = path.join(dir, 'kaikki.jsonl.gz');
+  writeFileSync(wiktionnaire, gzipSync(WIKTIONNAIRE_LINES.join('\n')));
+  const inputs = { grammalecte: GRAMMALECTE_TXT, morphalou: MORPHALOU_TXT, wiktionnaire };
+  const sources = Object.fromEntries(
+    Object.entries(SOURCES).map(([name, source]) => [name, { ...source, sha256: sha256(inputs[name]) }]),
+  );
+  const argv = (out) => [
+    '--grammalecte', inputs.grammalecte,
+    '--morphalou', inputs.morphalou,
+    '--wiktionnaire', inputs.wiktionnaire,
+    '--sortie', out,
+    '--date', '2026-12-01',
+  ];
+  return { inputs, sources, argv };
+}
+
+test('main : une empreinte SHA-256 différente arrête tout avant d’écrire (code 2)', async () => {
+  const { sources, argv } = fixtureInputs();
+  const out = tempDir();
+  const warn = sink();
+  const pinned = { ...sources, morphalou: { ...sources.morphalou, sha256: '0'.repeat(64) } };
+  assert.equal(await main(argv(out), { sources: pinned, baseWords: BASE, warn, log: sink() }), 2);
+  assert.deepEqual(readdirSync(out), []);
+  assert.match(warn.lines.join('\n'), new RegExp(sources.morphalou.sha256));
+  assert.match(warn.lines.join('\n'), /Empreinte attendue \(SOURCES\.morphalou\.sha256\) : 0{64}/);
+});
+
+test('main : un en-tête Grammalecte illisible donne le code 1 et nomme les colonnes', async () => {
+  const { sources, argv } = fixtureInputs();
+  const broken = path.join(tempDir(), 'casse.txt');
+  writeFileSync(broken, 'id\tforme\ttags\n1\tchat\tnom\n');
+  const args = argv(tempDir());
+  args[1] = broken;
+  const warn = sink();
+  const pinned = { ...sources, grammalecte: { ...sources.grammalecte, sha256: sha256(broken) } };
+  assert.equal(await main(args, { sources: pinned, baseWords: BASE, warn, log: sink() }), 1);
+  assert.match(warn.lines.at(-1), /Colonnes trouvées : id, forme, tags/);
+});
+
+test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d’une fois sur l’autre', async () => {
+  const { sources, argv } = fixtureInputs();
+  const out = tempDir();
+  const log = sink();
+  assert.equal(await main(argv(out), { sources, baseWords: BASE, log, warn: sink() }), 0);
+  assert.deepEqual(readdirSync(out).sort(), [GRAMMALECTE_FILE, MORPHALOU_FILE, WIKTIONNAIRE_FILE].sort());
+
+  const expected = {
+    [GRAMMALECTE_FILE]: ['aimé', 'aimer', 'courriel', 'maison', 'maisons', 'œuf', 'pst', 'radio', 'sept', 'ud', 'wu'],
+    [MORPHALOU_FILE]: ['aimé', 'aimer', 'désâmer', 'désâmez', 'maison', 'maisons', 'ud', 'wu', 'yo'],
+    [WIKTIONNAIRE_FILE]: [
+      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'coloc', 'désébouriffer',
+      'désébourifferai', 'googler', 'googlerai', 'maison', 'maisons', 'redémasclâmes', 'redémascler',
+      'traduire', 'traduisîmes', 'wu', 'yo',
+    ],
+  };
+  for (const [file, words] of Object.entries(expected)) {
+    assert.deepEqual(readGzWordFile(path.join(out, file)), words, file);
+    const header = gunzipSync(readFileSync(path.join(out, file)))
+      .toString('utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('#'))
+      .join('\n');
+    const name = Object.keys(SOURCES).find((key) => SOURCES[key].file === file);
+    assert.ok(header.includes(sources[name].sha256), `${file} : empreinte`);
+    assert.ok(header.includes(`Licence : ${SOURCES[name].licence}`), `${file} : licence`);
+    assert.match(header, /# Modifications : extraction des formes simples, filtrage \(.+\), 2026-12-01/);
+  }
+
+  const report = log.lines.join('\n');
+  assert.match(report, /Lignes lues : 28\. Formes gardées : 11/);
+  assert.match(report, /forme suivie de « -je » \(1isg\) : 1/);
+  assert.match(report, /Homographes de noms propres écartés \(3\), par exemple : googlé paul pauls/);
+  assert.match(report, /Mots courts écartés faute d'une deuxième source \(1\) : big/);
+  assert.match(report, /Nouveaux mots de 2 lettres \(3\) : UD WU YO/);
+  assert.match(report, /Mots ajoutés au dictionnaire par ce lexique \(après les précédents\) : 7 ; total : 12\./);
+  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 14 mots (BINGE pour binge et bingé).
+  assert.match(report, /: 3 ; total : 15\./);
+  assert.match(report, /: 14 ; total : 29\./);
+
+  // Mêmes entrées, même date : mêmes octets.
+  const again = tempDir();
+  assert.equal(await main(argv(again), { sources, baseWords: BASE, log: sink(), warn: sink() }), 0);
+  for (const file of Object.keys(expected)) {
+    assert.deepEqual(readFileSync(path.join(again, file)), readFileSync(path.join(out, file)), file);
+  }
+});
+
+test('le script lancé sans argument affiche l’usage et sort avec le code 1', () => {
+  const run = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /Usage : node scripts\/build-lexiques\.mjs/);
+});
