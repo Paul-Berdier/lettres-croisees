@@ -2,3 +2,7 @@ node_modules/
 .claude/
 *.log
 .env
+.serena/
+.github/
+docs/
+test/

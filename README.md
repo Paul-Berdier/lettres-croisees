@@ -1,8 +1,12 @@
 # Lettres croisées
 
+[![Tests](https://github.com/Paul-Berdier/lettres-croisees/actions/workflows/tests.yml/badge.svg)](https://github.com/Paul-Berdier/lettres-croisees/actions/workflows/tests.yml)
+
 Jeu de mots croisés sur plateau, en ligne, de 2 à 4 joueurs, avec un dictionnaire français.
 Chacun joue sur son propre appareil (ordinateur ou téléphone) : l'hôte crée un salon et
 partage le code ou le lien d'invitation.
+
+**Jouer : https://lettres-croisees-production.up.railway.app**
 
 ## Fonctionnalités
 
@@ -49,20 +53,24 @@ par joueur : chaque onglet garde sa propre place.
 npm test
 ```
 
-## Déployer sur Railway
+## Déploiement
 
-Le projet est prêt pour Railway : Railpack détecte Node.js, installe les dépendances et lance
-`npm start`. Le serveur écoute sur le port fourni par la variable `PORT`.
+Le service Railway est relié à ce dépôt GitHub :
+
+1. chaque `git push` sur `main` lance les tests (GitHub Actions, Node 22 et 24) ;
+2. Railway attend que les tests passent, puis déploie automatiquement la nouvelle version.
+
+Une branche ou une pull request lance les tests sans rien déployer.
+
+Railpack détecte Node.js, installe les dépendances et lance `npm start`. Le serveur écoute sur
+le port fourni par la variable `PORT`. Pour déployer à la main le dossier local, sans passer par
+GitHub :
 
 ```powershell
 railway up
 ```
 
-```powershell
-railway domain
-```
-
-Réglages conseillés pour le service :
+Réglages du service :
 
 - contrôle de santé : chemin `/health` ;
 - **une seule instance** (les parties sont gardées en mémoire du serveur).
