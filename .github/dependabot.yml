@@ -1,0 +1,29 @@
+# Mises à jour automatiques des dépendances : une pull request groupée par semaine et par
+# écosystème pour les versions mineures et correctives, une pull request séparée pour chaque
+# version majeure. Les pull requests lancent les tests mais ne déploient rien : seul main
+# est déployé, après relecture et fusion.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm-mineures-et-correctifs:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-mineures-et-correctifs:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch

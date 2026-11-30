@@ -1,0 +1,132 @@
+// Outils partagés des tests navigateur.
+import { test as base, expect } from '@playwright/test';
+
+// La feuille de style des polices est servie vide : les tests ne dépendent pas d'Internet et
+// un réseau lent ne retarde pas l'affichage.
+const FONT_HOSTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
+
+/**
+ * Fixtures :
+ * - `newPlayer(label, { clock })` ouvre un joueur dans son propre contexte de navigation
+ *   (stockage séparé, comme deux appareils) et renvoie { label, context, page } ; avec
+ *   `clock: true`, l'horloge de la page peut être avancée (page.clock.fastForward) ;
+ * - `openRoom(options)` crée un salon à deux joueurs (voir plus bas).
+ * Toute erreur JavaScript ou de console dans une page fait échouer le test.
+ */
+export const test = base.extend({
+  newPlayer: async ({ browser }, use) => {
+    const contexts = [];
+    const errors = [];
+    const watch = (page, label) => {
+      page.on('pageerror', (error) => errors.push(`[${label}] exception : ${error.message}`));
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(`[${label}] console : ${message.text()}`);
+      });
+    };
+    await use(async (label, { clock = false } = {}) => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      // Horloge pilotable (le temps s'écoule normalement tant qu'on ne l'avance pas).
+      if (clock) await context.clock.install();
+      await context.route(FONT_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+      context.on('page', (page) => watch(page, label));
+      const page = await context.newPage();
+      return { label, context, page };
+    });
+    for (const context of contexts) await context.close();
+    expect(errors, 'erreurs dans les pages').toEqual([]);
+  },
+
+  openRoom: async ({ newPlayer }, use) => {
+    await use((options) => openRoom(newPlayer, options));
+  },
+});
+
+export { expect };
+
+/**
+ * L'hôte crée un salon, l'invité le rejoint par le lien d'invitation, puis l'hôte lance la
+ * partie (sauf `start: false`).
+ */
+export async function openRoom(newPlayer, { hostName = 'Alice', guestName = 'Bruno', start = true, clock = false } = {}) {
+  const host = await newPlayer('hôte', { clock });
+  await host.page.goto('/');
+  await host.page.locator('#name').fill(hostName);
+  await host.page.locator('[data-action="create"]').click();
+  await expect(host.page).toHaveURL(/[?&]salon=[A-Z0-9]{5}/);
+  const code = new URL(host.page.url()).searchParams.get('salon');
+
+  const guest = await newPlayer('invité', { clock });
+  await guest.page.goto(`/?salon=${code}`);
+  await expect(guest.page.locator('#code')).toHaveValue(code);
+  await guest.page.locator('#name').fill(guestName);
+  await guest.page.locator('[data-action="join"]').click();
+  await expect(host.page.locator('.lobby__players')).toContainText(guestName);
+  await expect(guest.page.locator('.lobby__players')).toContainText(hostName);
+
+  if (start) {
+    await host.page.locator('[data-action="start"]').click();
+    await expect(host.page.locator('#board')).toBeVisible();
+    await expect(guest.page.locator('#board')).toBeVisible();
+  }
+  return { code, host, guest };
+}
+
+/** La page du joueur qui a la main (une seule page affiche « À vous de jouer »). */
+export async function currentPage(pages) {
+  let current = null;
+  await expect(async () => {
+    const mine = [];
+    for (const page of pages) {
+      if (await page.locator('.turn--mine').isVisible()) mine.push(page);
+    }
+    expect(mine).toHaveLength(1);
+    current = mine[0];
+  }).toPass({ timeout: 7_000 });
+  return current;
+}
+
+/** Libellés accessibles des lettres du chevalet, dans l'ordre affiché. */
+export function rackLabels(page) {
+  return page.locator('.tile--rack').evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('aria-label')));
+}
+
+/** Lettres du chevalet, sans les jokers (« A, 1 point » donne « A »). */
+export async function rackLetters(page) {
+  const labels = await rackLabels(page);
+  return labels
+    .filter((label) => label && !/^joker/i.test(label))
+    .map((label) => label.match(/^([A-Z])(?![A-Za-z])/)?.[1])
+    .filter(Boolean);
+}
+
+/** Case du plateau (ligne et colonne comptées à partir de 0). */
+export const cell = (page, row, col) => page.locator(`.cell[data-row="${row}"][data-col="${col}"]`);
+
+/**
+ * Centre d'un élément, en coordonnées de la fenêtre. Le client redessine l'écran à chaque
+ * état reçu : si l'élément est remplacé pendant la mesure, on mesure à nouveau.
+ */
+async function centerOf(page, locator) {
+  let point = null;
+  await expect(async () => {
+    const box = await locator.boundingBox();
+    expect(box, `${locator} sans position à l’écran`).not.toBeNull();
+    point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }).toPass({ timeout: 5_000 });
+  const { width, height } = page.viewportSize();
+  if (point.x < 0 || point.y < 0 || point.x > width || point.y > height) {
+    throw new Error(`${locator} est hors de la fenêtre (${Math.round(point.x)}, ${Math.round(point.y)})`);
+  }
+  return point;
+}
+
+/** Glisse un élément sur un autre à la souris, en plusieurs pas (au-delà du seuil de 6 px). */
+export async function dragTo(page, source, target) {
+  const from = await centerOf(page, source);
+  const to = await centerOf(page, target);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.mouse.up();
+}

@@ -4,3 +4,7 @@ node_modules/
 *.log
 .DS_Store
 .serena/
+playwright-report/
+test-results/
+.playwright-mcp/
+.state/
