@@ -5,13 +5,22 @@
 //   couverte par les tests unitaires (test/move.test.js, test/dictionary.test.js).
 // - Tous les navigateurs d'une exécution viennent de 127.0.0.1 : les limites anti-abus par
 //   adresse sont relevées pour ne pas refuser de salons en cours de route.
-// - Aucune sauvegarde sur disque : rien n'est passé comme dossier d'état.
+// - Aucune sauvegarde sur disque, sauf si STATE_DIR est donné : e2e/reprise.spec.js s'en sert
+//   pour arrêter puis relancer le serveur au milieu d'une partie.
+// - Arrêt propre (annonce « serveur:arret » aux joueurs, salons sauvegardés) sur SIGTERM ou
+//   SIGINT, ou sur le message « arret » quand le serveur est lancé par fork() : sous Windows,
+//   un processus ne reçoit pas SIGTERM, il est tué net.
 import { createGameServer } from '../src/app.js';
+import { RoomStore } from '../src/store.js';
 
 const dictionary = { has: (word) => /^[A-Z]{2,15}$/.test(word), size: 1 };
 
+const stateDir = process.env.STATE_DIR?.trim();
+const store = stateDir ? new RoomStore({ dir: stateDir }) : null;
+
 const { httpServer, close } = createGameServer({
   dictionary,
+  store,
   roomOptions: { createLimit: 10_000, openLobbyLimit: 10_000 },
 });
 
@@ -23,17 +32,20 @@ httpServer.on('error', (error) => {
 });
 
 httpServer.listen(port, '127.0.0.1', () => {
-  console.log(`Serveur e2e en écoute sur http://127.0.0.1:${port}`);
+  console.log(`Serveur e2e en écoute sur http://127.0.0.1:${port}${store ? ` (sauvegarde dans ${stateDir})` : ''}`);
 });
 
 let stopping = false;
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, async () => {
-    if (stopping) return;
-    stopping = true;
-    const force = setTimeout(() => process.exit(0), 3000);
-    force.unref();
-    await close();
-    process.exit(0);
-  });
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  const force = setTimeout(() => process.exit(0), 3000);
+  force.unref();
+  await close();
+  process.exit(0);
 }
+
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
+process.on('message', (message) => {
+  if (message === 'arret') stop();
+});

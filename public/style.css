@@ -380,6 +380,170 @@ textarea {
   flex: 1;
 }
 
+/* Menu « ⋯ » de la partie : le dernier bouton de la barre, sur tous les écrans. */
+.topbar__menu {
+  position: relative;
+  min-width: 42px;
+  padding-inline: 8px;
+}
+
+.topbar__dots {
+  font-size: 24px;
+  line-height: 1;
+  translate: 0 -0.12em;
+}
+
+.topbar__menu .badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  margin: 0;
+  min-width: 18px;
+  height: 18px;
+  font-size: 11px;
+}
+
+/* Scores en une ligne : seulement sur téléphone (voir plus bas), la carte des scores sinon. */
+.topbar__chips {
+  display: none;
+}
+
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 5px 6px;
+  border-radius: var(--r-s);
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.chip.is-current {
+  background: color-mix(in srgb, var(--ocre) 14%, transparent);
+  box-shadow: inset 0 -3px 0 var(--ocre);
+}
+
+.chip.is-out {
+  color: var(--muted);
+}
+
+.chip.is-out .chip__name {
+  text-decoration: line-through;
+}
+
+.chip__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.chip__pts {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chip__you {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.chip__you::before {
+  content: '(';
+}
+
+.chip__you::after {
+  content: ')';
+}
+
+/* À trois ou quatre, chaque pastille tient sur deux lignes : le nom, puis les points. */
+.chips--3 .chip,
+.chips--4 .chip {
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr);
+  grid-template-areas:
+    'dot name'
+    'pts pts';
+  gap: 0 4px;
+  padding: 2px 4px 5px;
+}
+
+/* Sa propre pastille dit « vous » : le nom, on le connaît. */
+.chips--3 .is-you .chip__name,
+.chips--4 .is-you .chip__name {
+  display: none;
+}
+
+.chips--3 .chip__you,
+.chips--4 .chip__you {
+  grid-area: name;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.chips--3 .chip__you::before,
+.chips--3 .chip__you::after,
+.chips--4 .chip__you::before,
+.chips--4 .chip__you::after {
+  content: none;
+}
+
+.chips--3 .dot,
+.chips--4 .dot {
+  grid-area: dot;
+}
+
+.chips--3 .chip__name,
+.chips--4 .chip__name {
+  grid-area: name;
+  font-size: 13px;
+}
+
+.chips--3 .chip__pts,
+.chips--4 .chip__pts {
+  grid-area: pts;
+  font-size: 17px;
+  line-height: 1.05;
+}
+
+/* « Sac » au-dessus du nombre de lettres restantes : peu de place prise. */
+.chips__bag {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  font-size: 12px;
+  line-height: 1.1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chips__bag > span:nth-child(2) {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Salon d'attente ---------- */
 
 .lobby {
@@ -496,6 +660,84 @@ textarea {
   font-size: 15px;
 }
 
+/* Son et notifications, dans le salon d'attente. */
+.alerts {
+  display: grid;
+  gap: 8px;
+}
+
+.alerts__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- Invitation et partie introuvable ---------- */
+
+.invite-page {
+  gap: 20px;
+}
+
+.invite-card {
+  max-width: 520px;
+  gap: 16px;
+}
+
+.invite-card h1 {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+}
+
+.invite-card h1:focus {
+  outline: none;
+}
+
+.invite-card h1:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
+.invite-card__text {
+  font-size: 17px;
+}
+
+/* Le salon n'est plus ouvert aux nouveaux venus : un message qui reste, bien visible. */
+.invite-card__text--stop,
+.lost {
+  border-left: 4px solid var(--ocre);
+}
+
+.invite-card__text--stop {
+  padding: 10px 14px;
+  border-radius: var(--r-s);
+  background: var(--panel-soft);
+}
+
+.invite-card .btn--primary {
+  justify-self: start;
+}
+
+.lost {
+  width: 100%;
+  padding: 18px 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.lost h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.lost__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+
 /* ---------- Partie ---------- */
 
 .game {
@@ -531,11 +773,18 @@ textarea {
   min-height: 320px;
 }
 
+/* Bas de la page : « Abandonner » ou « Quitter le salon », sur téléphone seulement. */
+.game__footer:empty {
+  display: none;
+}
+
 /* Plateau */
 
+/* Sur grand écran, le plateau laisse la place à la barre du haut et au bandeau du joueur :
+   « Jouer » reste visible sans défiler (1280 × 800, 1024 × 700). */
 .board-frame {
-  width: min(100%, calc(100dvh - 280px));
-  min-width: min(100%, 440px);
+  width: min(100%, calc(100dvh - 340px));
+  min-width: min(100%, 380px);
   margin: 0 auto;
   padding: 6px;
   border-radius: 18px;
@@ -649,7 +898,10 @@ textarea {
   color: #2a1d05;
 }
 
+/* Curseur : deux anneaux, un voile clair sur la case et une flèche assez grande pour se lire
+   sur une case de 22 px. */
 .cell--cursor {
+  background-image: linear-gradient(rgb(245 247 250 / 0.32), rgb(245 247 250 / 0.32));
   box-shadow:
     inset 0 0 0 2px var(--cursor-dark),
     inset 0 0 0 4px var(--chalk);
@@ -659,7 +911,7 @@ textarea {
   content: '';
   position: absolute;
   inset: auto;
-  border: calc(100cqw / 15 * 0.14) solid transparent;
+  border: calc(100cqw / 15 * 0.22) solid transparent;
   pointer-events: none;
 }
 
@@ -679,9 +931,12 @@ textarea {
   border-top-color: var(--chalk);
 }
 
+/* Case visée pendant un glisser : bien visible entre le doigt et la lettre soulevée. */
 .cell--drop {
-  box-shadow: inset 0 0 0 3px var(--chalk);
-  filter: brightness(1.15);
+  outline: 3px solid var(--ocre);
+  outline-offset: 1px;
+  z-index: 2;
+  filter: brightness(1.2);
 }
 
 /* Jetons */
@@ -772,11 +1027,13 @@ textarea {
   margin: 0 auto;
 }
 
+/* Hauteur fixe : le bouton « Passer le tour » d'un absent y tient sans rien pousser. */
 .turn {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-height: 32px;
   font-weight: 600;
 }
 
@@ -793,8 +1050,16 @@ textarea {
 }
 
 .timer {
+  flex: none;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+/* « Passer le tour » d'un absent : dans la ligne du tour, qui garde sa hauteur. */
+.turn__skip {
+  min-height: 32px;
+  padding: 2px 10px;
+  font-size: 15px;
 }
 
 .timer--low {
@@ -867,15 +1132,21 @@ textarea {
   background: rgb(0 0 0 / 0.18);
 }
 
+/* Lettre glissée : sa taille (--ghost) suit celle des cases, réglée par le script. */
 .drag-ghost {
   position: fixed;
   z-index: 1000;
-  width: 54px;
-  height: 54px;
-  font-size: 34px;
+  width: var(--ghost, 54px);
+  height: var(--ghost, 54px);
+  font-size: calc(var(--ghost, 54px) * 0.62);
   pointer-events: none;
   translate: -50% -60%;
   box-shadow: inset 0 -3px 0 var(--buis-edge), 0 10px 22px rgb(0 0 0 / 0.35);
+}
+
+/* Au doigt, le script la place au-dessus de la case visée : on la centre sur ce point. */
+.drag-ghost--lifted {
+  translate: -50% -50%;
 }
 
 .actions {
@@ -892,7 +1163,15 @@ textarea {
   min-width: 150px;
 }
 
+/* « Plus… » (Échanger et Passer) : seulement sur un petit écran peu haut, voir plus bas. */
+.actions__more {
+  display: none;
+}
+
 .notice {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
   padding: 12px 14px;
   border-radius: var(--r-m);
   background: var(--panel);
@@ -1311,6 +1590,33 @@ textarea {
   background: var(--panel);
 }
 
+/* Menu de la partie et « Plus… » : quelques repères, puis une liste de boutons. */
+.menu__facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+
+.menu__facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.menu__facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.menu__list {
+  display: grid;
+  gap: 8px;
+}
+
+.menu__list .btn {
+  justify-content: flex-start;
+}
+
 .letters-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
@@ -1428,6 +1734,12 @@ kbd {
   font-weight: 600;
 }
 
+/* Redémarrage annoncé par le serveur : une pause prévue, pas une panne. */
+.banner--update {
+  background: var(--enamel);
+  color: var(--chalk);
+}
+
 .toasts {
   position: fixed;
   left: 50%;
@@ -1458,6 +1770,27 @@ kbd {
 .toast--success {
   background: var(--toast-success);
   color: #fff;
+}
+
+/* Message de la discussion : le seul qu'on peut toucher (il ouvre l'onglet Discussion). */
+.toast--chat {
+  pointer-events: auto;
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  border: 0;
+  background: var(--enamel);
+  color: #fff;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.toast__action {
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @keyframes toast-in {
@@ -1584,20 +1917,6 @@ kbd {
     font-size: 26px;
   }
 
-  .actions .btn {
-    flex: 1 1 auto;
-    padding-inline: 10px;
-  }
-
-  .actions__spacer {
-    display: none;
-  }
-
-  .actions .btn--primary {
-    flex-basis: 100%;
-    order: -1;
-  }
-
   .topbar__room {
     display: none;
   }
@@ -1614,6 +1933,189 @@ kbd {
   .topbar .btn {
     min-height: 36px;
     padding: 6px 10px;
+  }
+
+  .toasts {
+    top: calc(8px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+
+  .toast {
+    animation-name: toast-down;
+  }
+}
+
+@keyframes toast-down {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+/* ---------- Partie sur téléphone ----------
+   Tout le tour tient à l'écran sans défiler : une ligne de scores en haut, le plateau, puis le
+   bandeau du joueur collé au bas de l'écran (tour, chevalet, aperçu, actions). Les onglets
+   suivent plus bas ; en y descendant, le bandeau reprend sa place au-dessus d'eux. Le bandeau
+   garde la même hauteur à chaque tour : rien ne bouge sous le doigt pendant qu'on joue. */
+@media (max-width: 640px) {
+  .topbar--game {
+    min-height: 48px;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .topbar--game .plaque,
+  .topbar--game .topbar__wide,
+  .topbar--game .topbar__spacer {
+    display: none;
+  }
+
+  .topbar--game .btn {
+    padding-inline: 6px;
+  }
+
+  /* À trois ou quatre, les scores prennent toute la ligne : les règles restent dans « ⋯ ». */
+  .topbar--game:has(.chips--3, .chips--4) [data-action='rules'] {
+    display: none;
+  }
+
+  .topbar__chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .game {
+    grid-template-areas:
+      'board'
+      'dock'
+      'tabs'
+      'footer';
+    gap: 8px;
+  }
+
+  .game__footer {
+    grid-area: footer;
+    display: flex;
+    justify-content: center;
+  }
+
+  .game__scores {
+    display: none;
+  }
+
+  .game__dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    margin-inline: -8px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--paper);
+    box-shadow: 0 -6px 16px rgb(0 0 0 / 0.12);
+  }
+
+  .dock {
+    gap: 6px;
+  }
+
+  .turn {
+    flex-wrap: nowrap;
+    min-height: 32px;
+    gap: 8px;
+  }
+
+  .turn__who {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 19px;
+  }
+
+  .turn__skip {
+    flex: none;
+    margin-left: auto;
+    min-height: 30px;
+    padding: 2px 8px;
+    font-size: 14px;
+  }
+
+  .rack {
+    --rt: clamp(32px, calc((100cqw - 12px - 6 * var(--rack-gap)) / 7), 58px);
+    min-height: calc(var(--rt) + 12px);
+    padding: 6px;
+  }
+
+  /* Deux lignes au plus, et toujours la place de deux : l'aperçu ne pousse rien. */
+  .dock__preview .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    min-height: 2.6em;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+
+  .actions {
+    gap: 6px;
+  }
+
+  .actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 6px;
+    font-size: 15px;
+  }
+
+  .actions__spacer {
+    display: none;
+  }
+
+  /* Écran assez haut : « Jouer » sur toute la largeur, sous les autres actions. */
+  .actions .btn--primary {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}
+
+/* Petit écran peu haut (la plupart des téléphones, barres du navigateur comprises) : une seule
+   ligne d'actions, Échanger et Passer dans « Plus… ». */
+@media (max-width: 640px) and (max-height: 760px) {
+  .actions {
+    flex-wrap: nowrap;
+  }
+
+  .actions__exchange,
+  .actions__pass {
+    display: none;
+  }
+
+  .actions__more {
+    display: inline-flex;
+  }
+
+  .actions .btn {
+    flex: 1 0 auto;
+  }
+
+  .actions .btn--primary {
+    flex: 2 1 auto;
+  }
+
+  /* Le total est déjà dans l'aperçu, juste au-dessus : sur un écran étroit, « Jouer » seul. */
+  .play__score {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) and (max-height: 760px) and (min-width: 380px) {
+  .play__score {
+    display: inline;
   }
 }
 
@@ -1663,6 +2165,12 @@ kbd {
   .dot--on {
     background: CanvasText;
     forced-color-adjust: none;
+  }
+
+  /* Le soulignement du joueur qui a la main est une ombre, effacée ici. */
+  .chip.is-current {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

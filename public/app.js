@@ -6,6 +6,21 @@ import { rankPlayers, gameHighlights } from './ranking.js';
 const SESSION_KEY = 'lc:session';
 const PLACES_KEY = 'lc:places';
 const NAME_KEY = 'lc:name';
+const SOUND_KEY = 'lc:sound';
+
+const TITLE = 'Lettres croisées';
+const TITLE_TURN = '(À vous) Lettres croisées';
+const TITLE_BLINK = '• À vous de jouer';
+const FAVICON = '/favicon.svg';
+const FAVICON_TURN = '/favicon-turn.svg';
+
+/** Erreurs de reprise définitives : la place n'existe plus, inutile de réessayer. */
+const LOST_REASONS = new Set(['place-perdue', 'salon-introuvable']);
+const RESUME_RETRY_MS = 3000;
+const RESUME_MAX_ATTEMPTS = 5;
+
+/** Glisser au doigt : la case visée est à cette distance au-dessus du doigt. */
+const TOUCH_LIFT = 56;
 
 const PREMIUM_LABELS = {
   LD: ['lettre', '×2'],
@@ -49,12 +64,31 @@ const state = {
   lastHistoryN: null,
   endDismissed: false,
   freshCells: new Set(),
+  /** Le serveur a annoncé un redémarrage (« serveur:arret ») : la reprise suivra. */
+  restarting: false,
+  /** Reprise automatique refusée pour de bon : { code } du salon perdu, affiché à l'accueil. */
+  lostRoom: null,
+  /** Lien d'invitation ouvert : { code, loading } puis { code, status, players } ou { code, missing }. */
+  invite: null,
+  /** Reprise automatique toujours en échec après plusieurs essais. */
+  resumeFailed: false,
 };
 
 let socket;
 let drag = null;
 let suppressClickUntil = 0;
 let previewTimer = null;
+let resumeAttempts = 0;
+let resumeRetryTimer = null;
+
+/** Écran tactile (doigt) plutôt que souris : les consignes parlent de « toucher ». */
+const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
+
+/**
+ * Mise en page téléphone (même seuil que style.css) : « Abandonner » quitte la barre du haut,
+ * trop étroite, pour le bas de la page (et le menu « ⋯ »). Un seul bouton existe à la fois.
+ */
+const phoneLayout = matchMedia('(max-width: 640px)');
 
 // ---------- Outils ----------
 
@@ -102,14 +136,32 @@ function normalizeLetter(key) {
 
 const letterValue = (letter) => state.config.letters[letter]?.value ?? 0;
 
-function toast(text, kind = 'info', ms = 3600) {
+/**
+ * Notification passagère. Avec `onClick`, c'est un bouton (seul cas cliquable : un message de
+ * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher.
+ */
+function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
   const box = $('#toasts');
-  const el = document.createElement('div');
+  const el = document.createElement(onClick ? 'button' : 'div');
   el.className = `toast toast--${kind}`;
   el.textContent = text;
+  if (onClick) {
+    el.type = 'button';
+    if (action) {
+      const hint = document.createElement('span');
+      hint.className = 'toast__action';
+      hint.textContent = action;
+      el.append(hint);
+    }
+    el.addEventListener('click', () => {
+      el.remove();
+      onClick();
+    });
+  }
   box.append(el);
   while (box.children.length > 3) box.firstElementChild.remove();
   setTimeout(() => el.remove(), ms);
+  return el;
 }
 
 function send(event, payload = {}) {
@@ -132,6 +184,9 @@ function setUrl(code) {
 
 function rememberSession({ code, token, playerId, name }) {
   state.session = { code, token, playerId, name };
+  state.invite = null;
+  state.lostRoom = null;
+  state.resumeFailed = false;
   save(SESSION_KEY, state.session, sessionStorage);
   const places = load(PLACES_KEY, localStorage) ?? {};
   places[code] = { token, name, at: Date.now() };
@@ -167,16 +222,90 @@ function resetMoveState() {
   state.preview = null;
 }
 
-async function resume(code, token) {
+/** Retire une place mémorisée sur l'appareil. */
+function forgetPlace(code) {
+  const places = load(PLACES_KEY, localStorage) ?? {};
+  if (!(code in places)) return;
+  delete places[code];
+  save(PLACES_KEY, places, localStorage);
+}
+
+/**
+ * Reprend une place avec son jeton. `auto` : reprise lancée par la connexion (rechargement,
+ * redémarrage du serveur), et non par un bouton.
+ *
+ * La place n'est oubliée que sur une erreur définitive (raison renvoyée par le serveur). Un
+ * délai dépassé, une connexion coupée ou une limite anti-abus gardent la session et la place :
+ * on réessaie quelques fois, puis à chaque reconnexion.
+ */
+async function resume(code, token, { auto = false } = {}) {
+  clearTimeout(resumeRetryTimer);
+  resumeRetryTimer = null;
   state.resuming = true;
+  state.resumeFailed = false;
   render();
   const res = await send('room:resume', { code, token });
   state.resuming = false;
   if (res.ok) {
+    resumeAttempts = 0;
     rememberSession(res);
-  } else {
+    if (state.restarting) toast(state.room?.status === 'lobby' ? 'Vous êtes de retour dans le salon.' : 'Partie reprise.', 'success');
+    state.restarting = false;
+  } else if (LOST_REASONS.has(res.reason)) {
+    resumeAttempts = 0;
+    state.restarting = false;
+    forgetPlace(code);
     forgetSession();
+    if (auto) {
+      state.lostRoom = { code };
+      announce(lostRoomText(code));
+    } else {
+      toast(res.error, 'error');
+    }
+  } else if (!auto) {
     toast(res.error, 'error');
+  } else if (socket?.connected) {
+    if (resumeAttempts < RESUME_MAX_ATTEMPTS) {
+      resumeAttempts += 1;
+      toast('Reprise impossible pour l’instant, nouvelle tentative…', 'info', RESUME_RETRY_MS);
+      resumeRetryTimer = setTimeout(() => {
+        resumeRetryTimer = null;
+        if (state.session?.code === code && socket.connected) resume(code, token, { auto: true });
+      }, RESUME_RETRY_MS);
+    } else {
+      state.restarting = false;
+      state.resumeFailed = true;
+      if (state.room) toast('La partie n’a pas pu être reprise. Rechargez la page pour réessayer.', 'error', 8000);
+    }
+  }
+  // Sinon la connexion est tombée : l'événement « connect » relancera la reprise.
+  render();
+}
+
+const lostRoomText = (code) =>
+  `La partie du salon ${code} n’est plus disponible : le salon a été fermé, ou votre place a été libérée après une longue absence. Créez un nouveau salon et renvoyez le lien à vos amis.`;
+
+/** Code du lien d'invitation (?salon=CODE), s'il est complet. */
+function urlRoomCode() {
+  const code = cleanCode(new URLSearchParams(location.search).get('salon'));
+  return code.length === 5 ? code : null;
+}
+
+/** Lien d'invitation : qui est dans le salon, et peut-on encore y entrer ? */
+async function peekInvite() {
+  const invite = state.invite;
+  if (!invite?.loading) return;
+  const res = await send('room:peek', { code: invite.code });
+  if (state.invite !== invite) return;
+  if (res.ok) {
+    state.invite = { code: res.code, status: res.status, players: res.players ?? [] };
+  } else if (res.reason === 'salon-introuvable') {
+    state.invite = { code: invite.code, missing: true };
+  } else if (!socket?.connected) {
+    return; // « connect » relancera la demande
+  } else {
+    // Réponse inattendue : l'accueil habituel, avec le code déjà saisi.
+    state.invite = null;
   }
   render();
 }
@@ -207,24 +336,83 @@ function onState(view) {
     if (startedNow) state.lastHistoryN = null;
   }
   const wasMyTurn = isMyTurn();
+  // Pour les alertes, un vrai passage du salon à la partie (pas une page rechargée en cours de jeu).
+  const launchedNow = startedNow && Boolean(previous);
+  const endedNow = view.game?.status === 'ended' && previous?.game?.status === 'playing';
   state.room = view;
 
   const lastChat = view.chat.at(-1);
-  if (state.lastChatId !== undefined && lastChat && lastChat.id !== state.lastChatId) {
-    if (state.tab !== 'chat' && lastChat.playerId !== view.you) state.unread += 1;
+  let incoming = null;
+  if (state.lastChatId !== undefined && lastChat && lastChat.id !== state.lastChatId && lastChat.playerId !== view.you) {
+    // Le salon d'attente affiche toujours la discussion : rien n'y reste « non lu ».
+    if (view.status !== 'lobby' && state.tab !== 'chat') state.unread += 1;
+    incoming = lastChat;
   }
   state.lastChatId = lastChat?.id ?? null;
 
-  if (view.game) syncGame(view.game, previous?.game);
-  if (!wasMyTurn && isMyTurn() && previous?.game) toast('À vous de jouer.', 'info', 2500);
+  const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0 };
+  const turnBack = !wasMyTurn && isMyTurn() && Boolean(previous?.game) && !startedNow;
 
-  document.title = isMyTurn() ? '(À vous) Lettres croisées' : 'Lettres croisées';
+  // Le coup adverse et « À vous de jouer » tiennent dans une seule notification.
+  const lines = feedback.entries.map(describeEntry);
+  if (turnBack) lines.push(`${lines.pop() ?? ''} À vous de jouer.`.trim());
+  for (const line of lines) toast(line, 'info');
+  if (feedback.taken) {
+    toast(
+      feedback.taken > 1
+        ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
+        : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.',
+      'info',
+      5000,
+    );
+  }
+
+  if (launchedNow) notifyTurn('start');
+  else if (turnBack) notifyTurn('turn');
+  else if (endedNow) notifyTurn('end');
+  if (!isMyTurn()) stopBlink();
+  else if (!blinkTimer) document.title = TITLE_TURN;
+
   render();
+  // Après le rendu : on sait alors si la discussion est à l'écran.
+  if (incoming && !chatOnScreen()) {
+    toast(`${incoming.name} : ${clip(incoming.text, 140)}`, 'chat', 5000, { onClick: openChat, action: 'Ouvrir la discussion' });
+  }
   // La fin de partie n'est pas annoncée à part : la boîte de résultats s'ouvre et prend le
   // focus, et les lecteurs d'écran lisent son titre et sa raison (aria-describedby).
   if (state.freshCells.size) setTimeout(() => (state.freshCells = new Set()), 450);
 }
 
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** La discussion est-elle visible : onglet choisi (en partie) et panneau dans la fenêtre ? */
+function chatOnScreen() {
+  const kind = viewKind();
+  if (kind === 'game' && state.tab !== 'chat') return false;
+  if (kind !== 'game' && kind !== 'lobby') return true;
+  if ($('#dialog')?.open || $('#end-dialog')?.open) return false;
+  const panel = $(kind === 'game' ? '.game__tabs' : '.lobby .tabs');
+  if (!panel) return false;
+  const box = panel.getBoundingClientRect();
+  return box.height > 0 && box.bottom > 40 && box.top < innerHeight - 40;
+}
+
+/** Notification de discussion touchée : l'onglet Discussion s'ouvre et vient à l'écran. */
+function openChat() {
+  if ($('#dialog').open) $('#dialog').close();
+  if ($('#end-dialog')?.open) $('#end-dialog').close();
+  if (viewKind() === 'game') selectTab('chat');
+  const panel = $('.game__tabs, .lobby .tabs');
+  panel?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // Au clavier ou à la souris, on peut répondre tout de suite ; au doigt, le clavier de
+  // l'écran couvrirait la discussion qu'on veut lire.
+  if (!coarsePointer()) focusQuietly($('#chat-input'));
+}
+
+/**
+ * Met le coup en préparation d'accord avec l'état reçu. Renvoie les coups à annoncer et le
+ * nombre de lettres préparées dont la case vient d'être prise par un adversaire.
+ */
 function syncGame(g, previousGame) {
   const rackIds = g.rack.map((t) => t.id);
   state.rackOrder = [
@@ -232,6 +420,7 @@ function syncGame(g, previousGame) {
     ...rackIds.filter((id) => !state.rackOrder.includes(id)),
   ];
   const before = state.pending.length;
+  const taken = previousGame ? state.pending.filter((p) => rackIds.includes(p.tileId) && g.board[p.row][p.col]).length : 0;
   state.pending = state.pending.filter((p) => rackIds.includes(p.tileId) && !g.board[p.row][p.col]);
   state.typed = state.typed.filter((id) => state.pending.some((p) => p.tileId === id));
   if (!rackIds.includes(state.selectedTileId)) state.selectedTileId = null;
@@ -248,14 +437,13 @@ function syncGame(g, previousGame) {
     }
   }
 
+  const entries = [];
   const last = g.history.at(-1);
   if (state.lastHistoryN === null) {
     state.lastHistoryN = last?.n ?? 0;
   } else if (last && last.n > state.lastHistoryN) {
     for (const entry of g.history.filter((e) => e.n > state.lastHistoryN)) {
-      if (entry.playerId !== me() || entry.type === 'timeout' || entry.type === 'skip') {
-        toast(describeEntry(entry), 'info');
-      }
+      if (entry.playerId !== me() || entry.type === 'timeout' || entry.type === 'skip') entries.push(entry);
     }
     state.lastHistoryN = last.n;
   }
@@ -263,6 +451,7 @@ function syncGame(g, previousGame) {
   if (state.pending.length !== before || (state.pending.length && previousGame?.turn !== g.turn)) {
     schedulePreview();
   }
+  return { entries, taken };
 }
 
 const isMyTurnFor = (g) => g.status === 'playing' && g.currentPlayerId === me();
@@ -299,7 +488,10 @@ function describeEntry(entry) {
 let renderDeferred = false;
 let rendering = false;
 let renderAgain = false;
-/** Vue affichée dans #app : 'loading', 'connecting', 'home', 'lobby' ou 'game'. */
+/**
+ * Vue affichée dans #app : 'loading', 'connecting', 'resume-failed', 'invite', 'home', 'lobby'
+ * ou 'game'.
+ */
 let lastKind = null;
 /** Dernier HTML écrit dans chaque région de la partie. */
 const regionCache = new Map();
@@ -313,7 +505,8 @@ let endHtml = '';
 
 function viewKind() {
   if (!state.config) return 'loading';
-  if (!state.room && (state.resuming || state.session)) return 'connecting';
+  if (!state.room && (state.resuming || state.session)) return state.resumeFailed && !state.resuming ? 'resume-failed' : 'connecting';
+  if (!state.room && state.invite) return 'invite';
   if (!state.room) return 'home';
   if (state.room.status === 'lobby') return 'lobby';
   return 'game';
@@ -356,31 +549,61 @@ function renderView() {
     let html;
     if (kind === 'loading') html = '<p class="loading">Chargement…</p>';
     else if (kind === 'connecting') html = '<p class="loading">Connexion au salon…</p>';
+    else if (kind === 'resume-failed') html = resumeFailedView();
+    else if (kind === 'invite') html = inviteView(state.invite);
     else if (kind === 'home') html = homeView();
     else if (kind === 'lobby') html = lobbyView(state.room);
     else {
       const regions = gameRegions(state.room);
       html = gameSkeleton(regions);
-      for (const name of ['heading', 'topbar', 'dock', 'scores', 'tabs']) regionCache.set(name, regions[name]);
+      for (const name of ['heading', 'topbar', 'dock', 'scores', 'tabs', 'footer']) regionCache.set(name, regions[name]);
       boardCache = regions.board;
     }
+    const changed = kind !== lastKind;
     app.innerHTML = html;
     lastKind = kind;
+    // Nouvelle vue (salon puis partie, par exemple) : elle s'affiche depuis le haut. Sinon, sur
+    // téléphone, la partie s'ouvrirait au défilement du salon, le haut du plateau caché.
+    if (changed) window.scrollTo(0, 0);
     restoreUi(app, snapshot);
+    if (kind === 'invite') focusInvite();
   }
   syncBoardCursor();
   renderEnd(kind);
 }
 
 function patchGame(app, regions) {
-  for (const name of ['heading', 'topbar', 'scores', 'tabs']) {
+  for (const name of ['heading', 'scores', 'tabs', 'footer']) {
     const html = regions[name];
     if (regionCache.get(name) === html) continue;
     replaceContent(app.querySelector(`[data-region="${name}"]`), html);
     regionCache.set(name, html);
   }
+  const topbar = app.querySelector('[data-region="topbar"]');
+  const cachedTopbar = regionCache.get('topbar');
+  regionCache.set('topbar', regions.topbar);
+  if (!patchParts(topbar, regions.topbar, cachedTopbar)) replaceContent(topbar, regions.topbar.join(''));
   patchDock(app.querySelector('[data-region="dock"]'), regions.dock);
   patchBoard(regions.board);
+}
+
+/**
+ * Une région faite de parties (un élément chacune, enfants directs de `container`) : seules
+ * les parties dont le HTML a changé sont remplacées. Un message reçu ne recrée donc pas le
+ * bouton « Règles » de la barre du haut, ni une lettre touchée le reste du bandeau.
+ * Renvoie false si la forme a changé : c'est alors à l'appelant de tout réécrire.
+ */
+function patchParts(container, parts, cached) {
+  const sameShape =
+    Array.isArray(parts) &&
+    Array.isArray(cached) &&
+    cached.length === parts.length &&
+    container?.children.length === parts.length;
+  if (!sameShape) return false;
+  parts.forEach((html, i) => {
+    if (html !== cached[i]) replaceElement(container.children[i], html);
+  });
+  return true;
 }
 
 function replaceContent(el, html) {
@@ -401,20 +624,9 @@ function replaceElement(el, html) {
 function patchDock(el, dock) {
   const cached = regionCache.get('dock');
   regionCache.set('dock', dock);
-  const wrapper = el.firstElementChild;
-  const sameShape =
-    Array.isArray(dock) &&
-    Array.isArray(cached) &&
-    cached.length === dock.length &&
-    wrapper?.classList.contains('dock') &&
-    wrapper.children.length === dock.length;
-  if (!sameShape) {
-    if (dock !== cached) replaceContent(el, dockHtml(dock));
-    return;
-  }
-  dock.forEach((html, i) => {
-    if (html !== cached[i]) replaceElement(wrapper.children[i], html);
-  });
+  const wrapper = el.firstElementChild?.classList.contains('dock') ? el.firstElementChild : null;
+  if (patchParts(wrapper, dock, cached)) return;
+  if (dock !== cached) replaceContent(el, dockHtml(dock));
 }
 
 function patchBoard(cells) {
@@ -582,11 +794,25 @@ function placeFeedback(leaving = null) {
   if (status.parentElement !== document.body) toasts.after(status);
 }
 
+/**
+ * Bandeau du haut : connexion perdue, ou redémarrage annoncé par le serveur (mise à jour),
+ * jusqu'à la reprise de la partie.
+ */
 function renderBanner() {
   const banner = $('#banner');
-  const show = Boolean(socket) && !state.connected;
+  const show = Boolean(socket) && (!state.connected || state.restarting);
+  let text = '';
+  if (show && state.restarting) {
+    if (!state.session) text = 'Mise à jour du serveur. Reconnexion dans quelques secondes…';
+    else if (state.room?.status === 'lobby') text = 'Mise à jour du serveur. Retour au salon dans quelques secondes…';
+    else text = 'Mise à jour du serveur. La partie reprend dans quelques secondes…';
+  } else if (show) {
+    text = 'Connexion perdue. Reconnexion en cours…';
+  }
   banner.hidden = !show;
-  banner.textContent = show ? 'Connexion perdue. Reconnexion en cours…' : '';
+  banner.classList.toggle('banner--update', show && state.restarting);
+  // Même texte : on n'y touche pas, pour que les lecteurs d'écran ne le relisent pas.
+  if (banner.textContent !== text) banner.textContent = text;
 }
 
 function plaque(small = false) {
@@ -595,9 +821,10 @@ function plaque(small = false) {
   }<span class="plaque__name">Lettres croisées</span></span></span>`;
 }
 
-function tileHtml(letter, { blank = false, tag = 'span', classes = '', attrs = '' } = {}) {
+/** `noValue` : sans la valeur en points (code du salon, où 5 et S se confondraient avec un chiffre). */
+function tileHtml(letter, { blank = false, tag = 'span', classes = '', attrs = '', noValue = false } = {}) {
   const shown = letter === '?' ? '' : letter;
-  const value = blank || letter === '?' ? 0 : letterValue(letter);
+  const value = noValue || blank || letter === '?' ? 0 : letterValue(letter);
   return `<${tag} class="tile ${blank || letter === '?' ? 'tile--blank' : ''} ${classes}" ${attrs}><span class="tile__l">${esc(
     shown,
   )}</span>${value > 0 ? `<span class="tile__v">${value}</span>` : ''}</${tag}>`;
@@ -615,10 +842,27 @@ function recentPlaces(preferredCode) {
     .slice(0, 3);
 }
 
+const nameField = (name) => `<label class="field"><span>Votre pseudo</span>
+        <input id="name" name="name" maxlength="20" autocomplete="nickname" required value="${esc(name)}" placeholder="Comment vous appeler ?">
+      </label>`;
+
+/** Partie introuvable à la reprise automatique : un message qui reste, et quoi faire. */
+function lostRoomView(lost) {
+  return `<section class="lost card" aria-labelledby="lost-title">
+      <h2 id="lost-title">Partie introuvable</h2>
+      <p>${esc(lostRoomText(lost.code))}</p>
+      <div class="lost__actions">
+        <button type="button" class="btn btn--primary" data-action="create-again">Créer un salon</button>
+        <button type="button" class="btn btn--link" data-action="lost-dismiss">Fermer</button>
+      </div>
+    </section>`;
+}
+
 function homeView() {
   const code = cleanCode(new URLSearchParams(location.search).get('salon'));
   const places = recentPlaces(code);
   const name = load(NAME_KEY, localStorage) ?? '';
+  const lost = state.lostRoom ? lostRoomView(state.lostRoom) : '';
   const resume = places
     .map(
       ([placeCode, place]) => `<div class="resume card"><p>Vous étiez dans le salon <strong>${esc(placeCode)}</strong> sous le nom <strong>${esc(
@@ -631,17 +875,16 @@ function homeView() {
   return `
   <main class="home">
     <h1 tabindex="-1">${plaque()}</h1>
+    ${lost}
     <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français.</p>
     ${resume}
     <form class="home__form card" id="home-form" novalidate>
-      <label class="field"><span>Votre pseudo</span>
-        <input id="name" name="name" maxlength="20" autocomplete="nickname" required value="${esc(name)}" placeholder="Comment vous appeler ?">
-      </label>
+      ${nameField(name)}
       <div class="home__choices">
         <div class="choice">
           <h2>Nouvelle partie</h2>
           <p>Vous serez l’hôte : vous lancez la partie quand tout le monde est arrivé.</p>
-          <button type="button" class="btn ${code ? '' : 'btn--primary'}" data-action="create">Créer un salon</button>
+          <button type="button" class="btn ${code || lost ? '' : 'btn--primary'}" data-action="create">Créer un salon</button>
         </div>
         <div class="choice">
           <h2>Rejoindre un salon</h2>
@@ -654,6 +897,84 @@ function homeView() {
     </form>
     <button class="btn btn--link" data-action="rules">Règles du jeu</button>
   </main>`;
+}
+
+/** Reprise toujours en échec (serveur injoignable ou trop sollicité) : réessayer, ou l'accueil. */
+function resumeFailedView() {
+  return `<main class="home">
+    <h1 tabindex="-1">${plaque()}</h1>
+    <section class="lost card" aria-labelledby="lost-title">
+      <h2 id="lost-title">Reprise impossible pour l’instant</h2>
+      <p>Le serveur ne répond pas à la demande de reprise. Votre place est gardée sur cet appareil : réessayez dans un moment.</p>
+      <div class="lost__actions">
+        <button type="button" class="btn btn--primary" data-action="retry-resume">Réessayer</button>
+        <button type="button" class="btn btn--link" data-action="go-home">Retour à l’accueil</button>
+      </div>
+    </section>
+  </main>`;
+}
+
+// Invitation (lien ?salon=CODE)
+
+/** « Alice vous attend », « Alice et Bob vous attendent ». */
+function waitingText(players, status) {
+  const n = players.length;
+  const names = listWords(players.map(esc));
+  if (n === 0) return `Personne n’est encore arrivé (0/4).`;
+  if (status === 'ended') {
+    return `${names} ${n > 1 ? 'viennent' : 'vient'} de finir une partie (${n}/4). Entrez dans le salon pour jouer la suivante.`;
+  }
+  return `${names} ${n > 1 ? 'vous attendent' : 'vous attend'} (${n}/4).`;
+}
+
+function inviteView(invite) {
+  const code = esc(invite.code);
+  if (invite.loading) {
+    return `<main class="home invite-page">
+      <div class="invite-page__plaque">${plaque()}</div>
+      <p class="loading">Ouverture de l’invitation au salon ${code}…</p>
+    </main>`;
+  }
+  const name = load(NAME_KEY, localStorage) ?? '';
+  const full = invite.full || (invite.players?.length ?? 0) >= 4;
+  let text;
+  let intent = 'create';
+  let link = '<button type="button" class="btn btn--link" data-action="invite-refresh">Vérifier à nouveau</button>';
+  if (invite.missing) {
+    text = 'Ce lien ne mène plus à aucun salon : il a peut-être été fermé. Créez votre salon et envoyez le lien à vos amis.';
+    link = '<button type="button" class="btn btn--link" data-action="invite-dismiss">Retour à l’accueil</button>';
+  } else if (invite.status === 'playing') {
+    text = 'La partie a déjà commencé dans ce salon. Vous pourrez la rejoindre quand l’hôte relancera une partie, ou créez votre salon.';
+  } else if (full) {
+    text = 'Ce salon est complet (4 joueurs). Créez votre salon, ou réessayez si une place se libère.';
+  } else {
+    text = waitingText(invite.players ?? [], invite.status);
+    intent = 'join';
+    link = '<button type="button" class="btn btn--link" data-action="invite-dismiss">Créer un autre salon</button>';
+  }
+  return `<main class="home invite-page">
+    <div class="invite-page__plaque">${plaque()}</div>
+    <form class="home__form card invite-card" id="home-form" data-intent="${intent}" novalidate>
+      <h1 tabindex="-1">Invitation au salon ${code}</h1>
+      <p class="invite-card__text ${intent === 'join' ? '' : 'invite-card__text--stop'}">${text}</p>
+      <input type="hidden" id="code" name="code" value="${code}">
+      ${nameField(name)}
+      <button type="button" class="btn btn--primary" data-action="${intent}">${intent === 'join' ? 'Rejoindre la partie' : 'Créer un salon'}</button>
+    </form>
+    ${link}
+  </main>`;
+}
+
+/** Arrivée sur l'invitation : le pseudo s'il est vide, sinon le titre (une fois par état). */
+let invitePrepared = null;
+function focusInvite() {
+  const invite = state.invite;
+  if (!invite || invite.loading || invitePrepared === invite) return;
+  invitePrepared = invite;
+  const active = document.activeElement;
+  if (active && active !== document.body && $('#app').contains(active)) return;
+  const name = $('#name');
+  focusQuietly(name && !name.value ? name : $('#app h1'));
 }
 
 // Salon d'attente
@@ -691,7 +1012,7 @@ function lobbyView(room) {
         <h1 tabindex="-1">Salon d’attente</h1>
         <div class="code-tiles">
           <span class="sr-only">Code du salon : ${esc(room.code.split('').join(' '))}</span>
-          ${[...room.code].map((ch) => tileHtml(ch, { classes: '', attrs: 'aria-hidden="true"' })).join('')}
+          ${[...room.code].map((ch) => tileHtml(ch, { noValue: true, attrs: 'aria-hidden="true"' })).join('')}
         </div>
         <p>Envoyez ce code ou le lien d’invitation aux autres joueurs (4 au maximum).</p>
         <div class="invite__actions">
@@ -718,6 +1039,14 @@ function lobbyView(room) {
             : `<p class="hint">En attente du lancement par ${esc(playerName(room.hostId))}…</p>`
         }
       </div>
+      <div class="alerts">
+        <h2>Alertes</h2>
+        <p class="hint">${alertsHint()}</p>
+        <div class="alerts__actions">
+          ${soundButton()}
+          ${notifyButton()}
+        </div>
+      </div>
     </section>
     <section class="card tabs">
       <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
@@ -739,17 +1068,18 @@ function gameRegions(room) {
   const canAct = Boolean(mine && !mine.resigned && g.status === 'playing');
   return {
     heading: esc(`${g.status === 'ended' ? 'Partie terminée' : 'Partie en cours'}, salon ${room.code}`),
-    topbar: topbarView(room, canAct),
+    topbar: topbarParts(room, g, canAct),
     board: boardCells(g),
     dock: dockView(room, g, mine, canAct),
     scores: scoresView(room, g),
     tabs: tabsView(room, g),
+    footer: footerView(canAct),
   };
 }
 
 function gameSkeleton(regions) {
   return `
-  <header class="topbar" data-region="topbar">${regions.topbar}</header>
+  <header class="topbar topbar--game" data-region="topbar">${regions.topbar.join('')}</header>
   <main class="game">
     <h1 class="sr-only" tabindex="-1" data-region="heading">${regions.heading}</h1>
     <section class="game__board" data-region="board">
@@ -762,19 +1092,79 @@ function gameSkeleton(regions) {
     <section class="game__dock" data-region="dock">${dockHtml(regions.dock)}</section>
     <section class="game__scores card scores" data-region="scores">${regions.scores}</section>
     <section class="game__tabs card tabs" data-region="tabs">${regions.tabs}</section>
+    <div class="game__footer" data-region="footer">${regions.footer}</div>
   </main>`;
 }
 
-function topbarView(room, canAct) {
-  return `${plaque(true)}
-    <span class="topbar__room">Salon <strong>${esc(room.code)}</strong></span>
-    <span class="topbar__spacer"></span>
-    <button class="btn btn--quiet" data-action="rules">Règles</button>
-    ${
-      canAct
-        ? '<button class="btn btn--quiet btn--danger" data-action="resign">Abandonner</button>'
-        : '<button class="btn btn--quiet" data-action="leave">Quitter le salon</button>'
-    }`;
+/**
+ * La barre du haut, partie par partie (un élément chacune). Sur téléphone, la plaque, le code
+ * et « Abandonner » laissent la place aux scores en une ligne (ils passent dans le menu) ; sur
+ * grand écran, les scores sont dans leur carte. Le menu « ⋯ » (son, alertes, lien, discussion)
+ * est le dernier bouton partout : Tab passe de lui au plateau.
+ */
+function topbarParts(room, g, canAct) {
+  const unread = state.unread;
+  const unreadText = unread ? `, ${unread} ${plural(unread, 'nouveau message', 'nouveaux messages')}` : '';
+  return [
+    plaque(true),
+    `<span class="topbar__room">Salon <strong>${esc(room.code)}</strong></span>`,
+    chipsView(room, g),
+    '<span class="topbar__spacer"></span>',
+    '<button class="btn btn--quiet" data-action="rules">Règles</button>',
+    // Sur téléphone, une case vide garde la forme de la barre (comparée partie par partie).
+    phoneLayout.matches ? '<span class="topbar__wide" hidden></span>' : leaveButton(canAct, 'Abandonner', 'topbar__wide'),
+    `<button type="button" class="btn btn--quiet topbar__menu" data-action="game-menu" aria-haspopup="dialog"><span class="topbar__dots" aria-hidden="true">⋯</span><span class="sr-only">Menu de la partie${unreadText}</span>${
+      unread ? `<span class="badge" aria-hidden="true">${unread}</span>` : ''
+    }</button>`,
+  ];
+}
+
+/** « Abandonner » pendant qu'on joue, sinon « Quitter le salon ». */
+function leaveButton(canAct, resignLabel, classes = '') {
+  return canAct
+    ? `<button class="btn btn--quiet btn--danger ${classes}" data-action="resign">${resignLabel}</button>`
+    : `<button class="btn btn--quiet ${classes}" data-action="leave">Quitter le salon</button>`;
+}
+
+/** Bas de la page sur téléphone : le bouton que la barre du haut n'a plus la place d'afficher. */
+const footerView = (canAct) => (phoneLayout.matches ? leaveButton(canAct, 'Abandonner la partie') : '');
+
+/** Résumé lu d'un joueur : points, lettres, connexion, tour, abandon. */
+function playerSummary(room, g, p) {
+  const online = room.players.find((rp) => rp.id === p.id)?.connected;
+  return [
+    `${p.score} ${plural(p.score, 'point', 'points')}`,
+    p.resigned ? '' : `${p.rackCount} ${plural(p.rackCount, 'lettre', 'lettres')} sur le chevalet`,
+    online ? 'en ligne' : 'hors ligne',
+    p.id === g.currentPlayerId ? 'à son tour de jouer' : '',
+    p.resigned ? 'a abandonné' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * Scores sur téléphone, en une ligne : « Bob 14 », le joueur qui a la main souligné. À trois
+ * ou quatre joueurs, chaque pastille passe sur deux lignes (nom, puis points), et la sienne dit
+ * « vous » à la place du nom (voir style.css).
+ */
+function chipsView(room, g) {
+  const current = g.status === 'playing' ? g.currentPlayerId : null;
+  const items = g.players
+    .map((p) => {
+      const online = room.players.find((rp) => rp.id === p.id)?.connected;
+      const you = p.id === room.you;
+      const classes = ['chip', p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : '', you ? 'is-you' : ''].join(' ');
+      return `<li class="${classes}"><span class="dot ${online ? 'dot--on' : ''}" aria-hidden="true"></span><span class="chip__name" aria-hidden="true">${esc(
+        p.name,
+      )}</span><span class="chip__pts" aria-hidden="true">${p.score}</span>${
+        you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''
+      }<span class="sr-only">${esc(p.name)}${you ? ' (vous)' : ''} : ${esc(playerSummary(room, g, p))}</span></li>`;
+    })
+    .join('');
+  return `<div class="topbar__chips"><h2 class="sr-only">Scores</h2><ol class="chips chips--${g.players.length}">${items}</ol><span class="chips__bag"><span>Sac</span> <span>${
+    g.bagCount
+  }</span><span class="sr-only"> ${plural(g.bagCount, 'lettre', 'lettres')}</span></span></div>`;
 }
 
 /** Les lignes du plateau ne portent que la sémantique (display: contents en CSS). */
@@ -845,12 +1235,26 @@ function previewView(g, canAct) {
     const n = state.exchange.size;
     return `<p class="preview">${n ? `${n} ${plural(n, 'lettre choisie', 'lettres choisies')}.` : 'Touchez les lettres à remettre dans le sac.'}</p>`;
   }
+  const verb = coarsePointer() ? 'Touchez' : 'Cliquez sur';
+  if (state.selectedTileId && !state.pending.length) {
+    const tile = rackTile(state.selectedTileId);
+    const what = tile?.letter === '?' ? 'le joker' : `le ${tile?.letter ?? ''}`;
+    return `<p class="preview">${verb} une case pour poser ${esc(what)}.</p>`;
+  }
+  if (state.cursor && state.pending.length === 0) {
+    const other = state.cursor.horizontal ? 'vers le bas' : 'vers la droite';
+    return coarsePointer()
+      ? `<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire ${other}.</p>`
+      : `<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Pour écrire ${other}, appuyez sur Espace ou cliquez encore sur la case.</p>`;
+  }
   if (state.pending.length === 0) {
-    return `<p class="preview">${
-      isMyTurn()
-        ? `Glissez vos lettres sur le plateau, ou touchez une lettre puis une case.<span class="kbd-hint"> ${KEYBOARD_HINT}</span>`
-        : 'Vous pouvez préparer votre coup en attendant votre tour.'
-    }</p>`;
+    let hint = 'Vous pouvez préparer votre coup en attendant votre tour.';
+    if (isMyTurn()) {
+      hint = coarsePointer()
+        ? 'Touchez une case puis vos lettres dans l’ordre, ou glissez-les sur le plateau.'
+        : `Glissez vos lettres sur le plateau, ou cliquez sur une case puis sur vos lettres.<span class="kbd-hint"> ${KEYBOARD_HINT}</span>`;
+    }
+    return `<p class="preview">${hint}</p>`;
   }
   const p = state.preview;
   if (!p) return '<p class="preview">Calcul…</p>';
@@ -887,12 +1291,15 @@ function dockHtml(dock) {
   return Array.isArray(dock) ? `<div class="dock">${dock.join('')}</div>` : dock;
 }
 
+const SHOW_END = '<button class="btn" data-action="show-end">Voir les résultats</button>';
+
 function dockView(room, g, mine, canAct) {
-  if (!mine) {
-    return '<p class="notice">Vous regardez cette partie : vous pourrez jouer à la prochaine.</p>';
-  }
-  if (mine.resigned) {
-    return '<p class="notice">Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.</p>';
+  const showEnd = g.status === 'ended' && state.endDismissed;
+  if (!mine || mine.resigned) {
+    const text = mine
+      ? 'Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.'
+      : 'Vous regardez cette partie : vous pourrez jouer à la prochaine.';
+    return `<div class="notice"><p>${text}</p>${showEnd ? SHOW_END : ''}</div>`;
   }
   const myTurn = isMyTurn();
   const current = g.players.find((p) => p.id === g.currentPlayerId);
@@ -914,11 +1321,15 @@ function dockView(room, g, mine, canAct) {
     .join('');
 
   // Toujours un élément par partie (masqué au besoin), pour comparer les parties une à une.
+  // La ligne du tour a la même hauteur à chaque tour : le bouton pour passer le tour d'un
+  // absent y tient, et rien ne bouge au-dessus du chevalet pendant qu'on joue.
   let turn = '<div class="turn" hidden></div>';
   if (g.status === 'playing') {
-    turn = myTurn
-      ? `<div class="turn turn--mine"><span class="turn__who">À vous de jouer</span><span class="timer" id="turn-timer"></span></div>`
-      : `<div class="turn"><span class="turn__who">Au tour ${esc(ofName(current?.name))}</span><span class="timer" id="turn-timer"></span></div>`;
+    const who = myTurn ? 'À vous de jouer' : `Au tour ${esc(ofName(current?.name))}`;
+    turn = `<div class="turn ${myTurn ? 'turn--mine' : ''}"><span class="turn__who">${who}</span><span class="timer" id="turn-timer"></span>${skipButton(
+      room,
+      g,
+    )}</div>`;
   }
 
   let actions = '';
@@ -931,17 +1342,21 @@ function dockView(room, g, mine, canAct) {
   } else if (canAct) {
     const canExchange = myTurn && g.bagCount >= state.config.rackSize;
     const score = state.preview?.valid ? state.preview.score : null;
+    // Sur téléphone, « Échanger » et « Passer » passent dans « Plus… » (voir style.css).
     actions = `
       <button class="btn" data-action="recall" ${state.pending.length ? '' : 'disabled'}>Reprendre</button>
       <button class="btn" data-action="shuffle">Mélanger</button>
-      <button class="btn" data-action="exchange" ${canExchange ? '' : 'disabled'} title="${
+      <button class="btn actions__exchange" data-action="exchange" ${canExchange ? '' : 'disabled'} title="${
         g.bagCount < state.config.rackSize ? 'Il reste moins de 7 lettres dans le sac' : 'Remettre des lettres dans le sac'
       }">Échanger</button>
-      <button class="btn" data-action="pass" ${myTurn ? '' : 'disabled'}>Passer</button>
+      <button class="btn actions__pass" data-action="pass" ${myTurn ? '' : 'disabled'}>Passer</button>
+      <button class="btn actions__more" data-action="more" aria-haspopup="dialog" ${myTurn ? '' : 'disabled'}>Plus…</button>
       <span class="actions__spacer"></span>
       <button class="btn btn--primary" data-action="play" ${myTurn && state.pending.length ? '' : 'disabled'}>Jouer${
-        score != null ? ` (${score} ${plural(score, 'point', 'points')})` : ''
+        score != null ? `<span class="play__score"> (${score} ${plural(score, 'point', 'points')})</span>` : ''
       }</button>`;
+  } else if (showEnd) {
+    actions = SHOW_END;
   }
 
   return [
@@ -953,21 +1368,33 @@ function dockView(room, g, mine, canAct) {
   ];
 }
 
+/** « Passer le tour » d'un adversaire hors ligne, dans la ligne du tour (sinon rien). */
+function skipButton(room, g) {
+  const current = g.currentPlayerId;
+  const currentPlayer = g.players.find((p) => p.id === current);
+  const offlineSince = room.players.find((p) => p.id === current)?.offlineSince ?? null;
+  const absent =
+    g.status === 'playing' &&
+    currentPlayer &&
+    current !== room.you &&
+    offlineSince !== null &&
+    g.players.some((p) => p.id === room.you && !p.resigned);
+  if (!absent) return '';
+  // À l'écran, « Au tour de Bob » précède le bouton ; lu seul (au Tab), il nomme le joueur.
+  // Un seul élément dans le bouton (flex) : le libellé garde des espaces ordinaires.
+  const who = `<span class="sr-only"> ${esc(ofName(currentPlayer.name))}</span>`;
+  return `<button class="btn btn--quiet turn__skip" data-action="skip-absent" data-offline-since="${offlineSince}" ${
+    skipWait(offlineSince) > 0 ? 'disabled' : ''
+  }><span>Passer le tour${who} <span class="turn__skip-when">${skipWhen(offlineSince)}</span></span></button>`;
+}
+
 function scoresView(room, g) {
   const current = g.currentPlayerId;
   const rows = g.players
     .map((p) => {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const classes = [p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : ''].join(' ');
-      const summary = [
-        `${p.score} ${plural(p.score, 'point', 'points')}`,
-        p.resigned ? '' : `${p.rackCount} ${plural(p.rackCount, 'lettre', 'lettres')} sur le chevalet`,
-        online ? 'en ligne' : 'hors ligne',
-        p.id === current ? 'à son tour de jouer' : '',
-        p.resigned ? 'a abandonné' : '',
-      ]
-        .filter(Boolean)
-        .join(', ');
+      const summary = playerSummary(room, g, p);
       return `<li class="${classes}">
         <span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
         <span class="carnet__name">${esc(p.name)}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
@@ -977,14 +1404,6 @@ function scoresView(room, g) {
       </li>`;
     })
     .join('');
-  const currentPlayer = g.players.find((p) => p.id === current);
-  const offlineSince = room.players.find((p) => p.id === current)?.offlineSince ?? null;
-  const absent =
-    g.status === 'playing' &&
-    currentPlayer &&
-    current !== room.you &&
-    offlineSince !== null &&
-    g.players.some((p) => p.id === room.you && !p.resigned);
   return `
     <h2 class="side__title">Scores</h2>
     <ol class="carnet">${rows}</ol>
@@ -993,15 +1412,7 @@ function scoresView(room, g) {
       <span>Tour ${g.turn}</span>
       <span class="scores__room">Salon ${esc(room.code)}</span>
       ${room.settings.turnSeconds ? `<span>${durationLabel(room.settings.turnSeconds)} par tour</span>` : ''}
-    </div>
-    ${
-      absent
-        ? `<button class="btn" data-action="skip-absent" data-offline-since="${offlineSince}" data-who="${esc(
-            ofName(currentPlayer.name),
-          )}">${skipLabel(ofName(currentPlayer.name), offlineSince)}</button>`
-        : ''
-    }
-    ${g.status === 'ended' && state.endDismissed ? '<button class="btn" data-action="show-end">Voir les résultats</button>' : ''}`;
+    </div>`;
 }
 
 function tabsView(room, g) {
@@ -1236,17 +1647,20 @@ function skipWait(offlineSince) {
   return Math.max(0, Math.ceil((state.config.skipGraceSeconds * 1000 - elapsed) / 1000));
 }
 
-function skipLabel(who, offlineSince) {
+/** Fin du bouton « Passer le tour » d'un absent : quand on pourra le passer. */
+function skipWhen(offlineSince) {
   const wait = skipWait(offlineSince);
-  return esc(wait > 0 ? `Passer le tour ${who} (possible dans ${wait} s)` : `Passer le tour ${who} (hors ligne)`);
+  return wait > 0 ? `(dans ${wait} s)` : '(hors ligne)';
 }
 
 function updateSkipButton() {
   const button = $('[data-action="skip-absent"]');
-  if (!button) return;
+  const when = button?.querySelector('.turn__skip-when');
+  if (!when) return;
   const since = Number(button.dataset.offlineSince);
   button.disabled = skipWait(since) > 0;
-  button.innerHTML = skipLabel(button.dataset.who, since);
+  const label = skipWhen(since);
+  if (when.textContent !== label) when.textContent = label;
 }
 
 function updateTimer() {
@@ -1276,11 +1690,210 @@ function warnTimer(turn, remaining) {
     timerWarning.seconds = true;
     timerWarning.minute = true;
     announce('Plus que 15 secondes');
+    playTick();
   } else if (!timerWarning.minute && last > 60 && remaining <= 60) {
     timerWarning.minute = true;
     announce('Plus qu’une minute');
   }
   timerWarning.last = remaining;
+}
+
+// ---------- Alertes de tour ----------
+
+// Quand c'est mon tour, au début et à la fin de la partie : un son, une notification système
+// si la page est en arrière-plan (et seulement après un accord donné d'un bouton), le titre de
+// l'onglet qui clignote et une courte vibration au doigt. Tout est détecté avant usage : sur
+// iOS, Notification ou le service worker manquent souvent, et rien ne doit casser pour autant.
+
+/** Son activé sauf choix contraire, mémorisé sur l'appareil. */
+const soundOn = () => load(SOUND_KEY, localStorage) !== false;
+
+let audio = null;
+
+/** Un navigateur ne joue un son qu'après un geste : l'audio est prêt dès le premier appui. */
+function unlockAudio() {
+  if (!soundOn()) return;
+  const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    audio ??= new AudioContextClass();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  } catch {
+    audio = null;
+  }
+}
+
+/** Notes brèves synthétisées : [fréquence en Hz, départ en secondes], ~250 ms chacune. */
+function playNotes(notes, volume = 0.16) {
+  if (!soundOn() || !audio || audio.state !== 'running') return;
+  try {
+    const start = audio.currentTime + 0.02;
+    for (const [frequency, at] of notes) {
+      const t = start + at;
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(volume, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start(t);
+      oscillator.stop(t + 0.27);
+    }
+  } catch {
+    /* audio indisponible : on s'en passe */
+  }
+}
+
+/** Deux notes qui montent (à vous, début), trois qui descendent (fin). */
+const playChime = (kind) => playNotes(kind === 'end' ? [[784, 0], [659, 0.15], [523, 0.3]] : [[659, 0], [988, 0.15]]);
+/** Un seul petit son : plus que 15 secondes. */
+const playTick = () => playNotes([[1320, 0]], 0.08);
+
+function toggleSound() {
+  save(SOUND_KEY, !soundOn(), localStorage);
+  if (soundOn()) {
+    // Le clic est un geste : l'audio peut démarrer, et on fait entendre le son choisi.
+    unlockAudio();
+    playChime('turn');
+  }
+  render();
+}
+
+const soundLabel = () => (soundOn() ? 'Son activé' : 'Son coupé');
+
+function soundButton() {
+  return `<button type="button" class="btn" data-action="sound">${soundLabel()}</button>`;
+}
+
+/** Notifications système : service worker et page sûre (https, ou le poste local). */
+const notificationsSupported = () =>
+  typeof window.Notification === 'function' && 'serviceWorker' in navigator && window.isSecureContext;
+
+const notificationPermission = () => (notificationsSupported() ? Notification.permission : 'unsupported');
+
+let workerReady = null;
+
+/**
+ * public/sw.js ne fait qu'une chose : ramener à la partie quand on touche la notification. Il
+ * n'intercepte aucune requête et ne met rien en cache. Android refuse `new Notification()` :
+ * on passe par le service worker (showNotification).
+ */
+function registerWorker() {
+  if (!workerReady && notificationsSupported()) {
+    workerReady = navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .catch(() => null);
+  }
+  return workerReady;
+}
+
+async function systemNotify(title, body) {
+  if (!document.hidden || notificationPermission() !== 'granted') return;
+  try {
+    const registration = await registerWorker();
+    const code = state.room?.code;
+    await registration?.showNotification(title, {
+      body,
+      tag: 'lc-turn',
+      renotify: true,
+      icon: '/favicon.svg',
+      data: { url: code ? `/?salon=${code}` : '/' },
+    });
+  } catch {
+    /* notification refusée par le système : le titre clignote quand même */
+  }
+}
+
+/** Bouton du salon et du menu : seul endroit où l'on demande l'accord du navigateur. */
+function notifyButton() {
+  if (notificationPermission() !== 'default') return '';
+  return '<button type="button" class="btn" data-action="notify">Me prévenir quand c’est mon tour</button>';
+}
+
+function alertsHint() {
+  const parts = [soundOn() ? 'Un son vous prévient quand c’est votre tour.' : 'Le son est coupé.'];
+  const permission = notificationPermission();
+  if (permission === 'granted') parts.push('Une notification s’affiche aussi quand la page est en arrière-plan.');
+  else if (permission === 'denied') {
+    parts.push('Les notifications sont bloquées pour ce site : vous pouvez les autoriser dans les réglages du navigateur.');
+  } else if (permission === 'default') parts.push('Une notification peut aussi vous prévenir quand la page est en arrière-plan.');
+  return parts.join(' ');
+}
+
+async function requestTurnNotifications() {
+  if (!notificationsSupported()) return;
+  let permission = Notification.permission;
+  try {
+    permission = await Notification.requestPermission();
+  } catch {
+    /* ancienne signature, ou demande impossible : on garde l'état connu */
+  }
+  if (permission === 'granted') {
+    registerWorker();
+    toast('C’est noté : une notification vous préviendra quand la page sera en arrière-plan.', 'success', 5000);
+  } else if (permission === 'denied') {
+    toast('Les notifications sont bloquées pour ce site. Vous pouvez les autoriser dans les réglages du navigateur.', 'info', 7000);
+  }
+  render();
+  return permission;
+}
+
+let blinkTimer = null;
+
+function setFavicon(href) {
+  const link = $('#favicon');
+  if (link && link.getAttribute('href') !== href) link.setAttribute('href', href);
+}
+
+/** Onglet en arrière-plan à mon tour : le titre alterne chaque seconde, l'icône a un point. */
+function startBlink() {
+  if (blinkTimer || !document.hidden) return;
+  setFavicon(FAVICON_TURN);
+  document.title = TITLE_TURN;
+  let alternate = false;
+  blinkTimer = setInterval(() => {
+    alternate = !alternate;
+    document.title = alternate ? TITLE_BLINK : TITLE_TURN;
+  }, 1000);
+}
+
+/** Titre et icône habituels (le titre dit encore « À vous » tant que c'est mon tour). */
+function stopBlink() {
+  clearInterval(blinkTimer);
+  blinkTimer = null;
+  setFavicon(FAVICON);
+  const title = isMyTurn() ? TITLE_TURN : TITLE;
+  if (document.title !== title) document.title = title;
+}
+
+/** `kind` : 'turn' (la main revient), 'start' (la partie commence) ou 'end' (elle est finie). */
+function notifyTurn(kind) {
+  playChime(kind);
+  const g = game();
+  const code = state.room?.code;
+  const where = code ? ` · Salon ${code}` : '';
+  if (kind === 'turn') {
+    const last = g?.history.at(-1);
+    systemNotify('À vous de jouer', `${last ? describeEntry(last) : 'C’est votre tour.'}${where}`);
+  } else if (kind === 'start') {
+    const first = isMyTurn() ? 'À vous de jouer.' : `Au tour ${ofName(playerName(g?.currentPlayerId))}.`;
+    systemNotify('La partie commence', `${first}${where}`);
+  } else if (g) {
+    systemNotify('Partie terminée', `${endTitle(state.room, g)}${where}`);
+  }
+  if (isMyTurn()) startBlink();
+  // Vibration au doigt, page visible : Chrome la refuse avant tout geste sur la page.
+  if (!document.hidden && coarsePointer() && navigator.userActivation?.hasBeenActive !== false) {
+    try {
+      navigator.vibrate?.(120);
+    } catch {
+      /* vibration indisponible */
+    }
+  }
 }
 
 // ---------- Coups en préparation ----------
@@ -1309,14 +1922,52 @@ async function placeTile(tileId, row, col, letter = null) {
   state.pending = state.pending.filter((p) => p.tileId !== tileId && p !== occupant);
   state.pending.push({ tileId, row, col, letter: chosen });
   state.selectedTileId = null;
+  // Posée hors du curseur (lettre choisie puis case, ou glisser) : la flèche n'a plus de sens.
+  state.cursor = null;
+  state.typed = [];
   schedulePreview();
   render();
 }
 
 function returnTile(tileId, beforeId) {
+  const placed = state.pending.find((p) => p.tileId === tileId);
+  // Lettre écrite au curseur : le curseur revient sur sa case (l'effacement, au doigt).
+  if (placed && state.cursor && state.typed.includes(tileId)) {
+    state.cursor = { ...state.cursor, row: placed.row, col: placed.col };
+  }
   state.pending = state.pending.filter((p) => p.tileId !== tileId);
   state.typed = state.typed.filter((id) => id !== tileId);
   if (beforeId !== undefined) moveInRack(tileId, beforeId);
+  schedulePreview();
+  render();
+}
+
+/**
+ * Pose une lettre du chevalet au curseur, puis avance le curseur (lettre tapée au clavier, ou
+ * touchée sur le chevalet). `letter` : lettre choisie pour un joker ; sans elle, on la demande.
+ */
+async function placeAtCursor(tile, letter = null) {
+  if (!state.cursor || !tile) return;
+  if (!cellFree(state.cursor.row, state.cursor.col)) {
+    advanceCursor();
+    if (!cellFree(state.cursor.row, state.cursor.col)) {
+      toast('Plus de place dans ce sens.', 'info', 2000);
+      return;
+    }
+  }
+  let chosen = tile.letter === '?' ? letter : tile.letter;
+  if (!chosen) {
+    chosen = await pickBlankLetter();
+    if (!chosen) return;
+    // L'état a pu changer pendant le choix (coup adverse, fin de partie, autre lettre posée).
+    const g = game();
+    if (!rackTile(tile.id) || !g || g.status !== 'playing' || !state.cursor) return;
+    if (state.pending.some((p) => p.tileId === tile.id) || !cellFree(state.cursor.row, state.cursor.col)) return;
+  }
+  state.pending.push({ tileId: tile.id, row: state.cursor.row, col: state.cursor.col, letter: chosen });
+  state.typed.push(tile.id);
+  state.selectedTileId = null;
+  advanceCursor();
   schedulePreview();
   render();
 }
@@ -1331,6 +1982,10 @@ function moveInRack(tileId, beforeId) {
 }
 
 function recallAll() {
+  // Mot écrit au curseur : le curseur revient sur sa première case, pour le récrire. Lettres
+  // posées autrement : plus de curseur, on peut de nouveau choisir une lettre puis une case.
+  const start = state.cursor && state.pending.find((p) => p.tileId === state.typed[0]);
+  state.cursor = start ? { ...state.cursor, row: start.row, col: start.col } : null;
   state.pending = [];
   state.typed = [];
   state.preview = null;
@@ -1515,6 +2170,123 @@ function showRules() {
   </form>`);
 }
 
+/**
+ * Menu « ⋯ » de la partie : sur téléphone, tout ce que la barre du haut n'affiche plus, et
+ * partout le son, les notifications et le lien du salon. Les boutons qui ferment le menu
+ * rendent leur valeur (form method="dialog") ; les réglages agissent sans le fermer.
+ */
+function showGameMenu() {
+  const room = state.room;
+  const g = room?.game;
+  if (!g) return;
+  const mine = g.players.find((p) => p.id === room.you);
+  const canAct = Boolean(mine && !mine.resigned && g.status === 'playing');
+  const link = `${location.origin}/?salon=${room.code}`;
+  const unread = state.unread;
+  const chatLabel = unread ? `Discussion (${unread} ${plural(unread, 'nouveau message', 'nouveaux messages')})` : 'Discussion';
+  const facts = [
+    ['Salon', room.code],
+    ['Tour', String(g.turn)],
+    ['Temps par tour', durationLabel(room.settings.turnSeconds)],
+    ['Sac', `${g.bagCount} ${plural(g.bagCount, 'lettre', 'lettres')}`],
+  ]
+    .map(([term, value]) => `<div><dt>${esc(term)}</dt><dd>${esc(value)}</dd></div>`)
+    .join('');
+  const notify = notifyButton()
+    ? '<button type="button" class="btn" data-menu="notify">Me prévenir quand c’est mon tour</button>'
+    : '';
+  const dialog = openDialog(
+    `<form method="dialog" class="dialog__body menu">
+      <h2 id="dialog-title" tabindex="-1" autofocus>Menu de la partie</h2>
+      <dl class="menu__facts">${facts}</dl>
+      <div class="menu__list">
+        <button class="btn" value="chat">${esc(chatLabel)}</button>
+        <button type="button" class="btn" data-menu="copy">Copier le lien du salon</button>
+        <button type="button" class="btn" data-menu="sound">${soundLabel()}</button>
+        ${notify}
+        <button class="btn" value="rules">Règles du jeu</button>
+        ${
+          canAct
+            ? '<button class="btn btn--danger" value="resign">Abandonner la partie</button>'
+            : '<button class="btn" value="leave">Quitter le salon</button>'
+        }
+      </div>
+      <div class="dialog__actions"><button class="btn btn--primary" value="">Fermer</button></div>
+    </form>`,
+    {
+      onClose: (value) => {
+        if (value === 'chat') openChat();
+        else if (value === 'rules') showRules();
+        else if (value === 'resign') actions.resign();
+        else if (value === 'leave') actions.leave();
+      },
+    },
+  );
+  const onMenuClick = async (event) => {
+    const button = event.target.closest('[data-menu]');
+    if (!button) return;
+    const what = button.dataset.menu;
+    if (what === 'copy') {
+      copyLink(link);
+    } else if (what === 'sound') {
+      toggleSound();
+      button.textContent = soundLabel();
+    } else if (what === 'notify') {
+      const permission = await requestTurnNotifications();
+      if (permission && permission !== 'default' && button.isConnected) {
+        // Réponse donnée : le bouton n'a plus lieu d'être, le focus passe au son.
+        const next = dialog.querySelector('[data-menu="sound"]');
+        button.remove();
+        focusQuietly(next);
+      }
+    }
+  };
+  dialog.addEventListener('click', onMenuClick);
+  dialog.addEventListener('close', () => dialog.removeEventListener('click', onMenuClick), { once: true });
+}
+
+/** « Plus… » du bandeau sur petit écran : Échanger et Passer, avec leurs étapes habituelles. */
+function showMoreActions() {
+  const g = game();
+  if (!g || !isMyTurn()) return;
+  const canExchange = g.bagCount >= state.config.rackSize;
+  openDialog(
+    `<form method="dialog" class="dialog__body">
+      <h2 id="dialog-title" tabindex="-1">Autres actions</h2>
+      <div class="menu__list">
+        <button class="btn" value="exchange" ${canExchange ? 'autofocus' : 'disabled'}>Échanger des lettres</button>
+        ${
+          canExchange
+            ? ''
+            : `<p class="hint">Il reste moins de ${state.config.rackSize} lettres dans le sac : l’échange n’est plus possible.</p>`
+        }
+        <button class="btn" value="pass" ${canExchange ? '' : 'autofocus'}>Passer mon tour</button>
+      </div>
+      <div class="dialog__actions"><button class="btn" value="">Annuler</button></div>
+    </form>`,
+    {
+      onClose: (value) => {
+        if (!value) return;
+        if (!isMyTurn()) {
+          toast('Ce n’est plus votre tour.', 'info');
+          return;
+        }
+        if (value === 'exchange') actions.exchange();
+        else if (value === 'pass') actions.pass();
+      },
+    },
+  );
+}
+
+async function copyLink(link) {
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Lien copié. Collez-le dans un message à vos amis.', 'success');
+  } catch {
+    toast(`Copiez ce lien : ${link}`, 'info', 8000);
+  }
+}
+
 // ---------- Actions ----------
 
 const actions = {
@@ -1524,6 +2296,41 @@ const actions = {
   join(el) {
     submitHome(el.form, 'join');
   },
+  /** Depuis la carte « Partie introuvable » : même pseudo, nouveau salon. */
+  'create-again'() {
+    submitHome($('#home-form'), 'create');
+  },
+  'lost-dismiss'() {
+    state.lostRoom = null;
+    render();
+    focusQuietly($('#name'));
+  },
+  'retry-resume'() {
+    resumeAttempts = 0;
+    if (state.session) resume(state.session.code, state.session.token, { auto: true });
+  },
+  'go-home'() {
+    // La place reste proposée à l'accueil (« Reprendre ma place »).
+    forgetSession({ keepPlace: true });
+    state.resumeFailed = false;
+    render();
+  },
+  'invite-dismiss'() {
+    state.invite = null;
+    setUrl(null);
+    render();
+    focusQuietly($('#name'));
+  },
+  'invite-refresh'() {
+    if (!state.invite) return;
+    state.invite = { code: state.invite.code, loading: true };
+    render();
+    peekInvite();
+  },
+  'game-menu': showGameMenu,
+  more: showMoreActions,
+  sound: toggleSound,
+  notify: requestTurnNotifications,
   async 'resume-place'(el) {
     const code = el.dataset.code;
     const place = (load(PLACES_KEY, localStorage) ?? {})[code];
@@ -1539,13 +2346,8 @@ const actions = {
     forgetSession();
     render();
   },
-  async 'copy-link'(el) {
-    try {
-      await navigator.clipboard.writeText(el.dataset.link);
-      toast('Lien copié. Collez-le dans un message à vos amis.', 'success');
-    } catch {
-      toast(`Copiez ce lien : ${el.dataset.link}`, 'info', 8000);
-    }
+  'copy-link'(el) {
+    copyLink(el.dataset.link);
   },
   async 'share-link'(el) {
     try {
@@ -1714,6 +2516,10 @@ function onClick(event) {
     if (state.exchange) {
       if (state.exchange.has(id)) state.exchange.delete(id);
       else state.exchange.add(id);
+    } else if (state.cursor && !state.selectedTileId) {
+      // Une case a été touchée d'abord : les lettres touchées s'écrivent à la suite.
+      placeAtCursor(rackTile(id));
+      return;
     } else {
       state.selectedTileId = state.selectedTileId === id ? null : id;
     }
@@ -1766,11 +2572,31 @@ function onSubmit(event) {
 
 let homeBusy = false;
 
-/** Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon créer. */
-const homeIntent = (form) => (cleanCode(form.elements.code.value).length === 5 ? 'join' : 'create');
+/**
+ * Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon créer.
+ * L'invitation dit elle-même ce que fait son bouton principal (data-intent).
+ */
+const homeIntent = (form) => form.dataset.intent ?? (cleanCode(form.elements.code.value).length === 5 ? 'join' : 'create');
+
+/**
+ * Entrée refusée depuis une invitation : la page d'invitation passe dans l'état qui convient
+ * (partie lancée, salon complet ou fermé) au lieu d'un message passager. Renvoie true si c'est
+ * le cas.
+ */
+function inviteRefused(res) {
+  const invite = state.invite;
+  if (!invite || invite.loading) return false;
+  if (res.reason === 'salon-introuvable') state.invite = { code: invite.code, missing: true };
+  else if (/déjà commencé/.test(res.error ?? '')) state.invite = { ...invite, status: 'playing' };
+  else if (/complet/.test(res.error ?? '')) state.invite = { ...invite, full: true };
+  else return false;
+  render();
+  focusQuietly($('#app h1'));
+  return true;
+}
 
 async function submitHome(form, intent) {
-  if (homeBusy) return;
+  if (homeBusy || !form) return;
   const name = form.elements.name.value.trim();
   if (!name) {
     toast('Choisissez un pseudo pour jouer.', 'error');
@@ -1798,7 +2624,7 @@ async function submitHome(form, intent) {
   if (res.ok) {
     rememberSession(res);
     render();
-  } else {
+  } else if (!(intent === 'join' && inviteRefused(res))) {
     toast(res.error, 'error');
   }
 }
@@ -1839,14 +2665,10 @@ function advanceCursor(step = 1) {
   state.cursor = { ...c, row, col };
 }
 
+/** Lettre tapée au clavier : la lettre du chevalet, sinon un joker qui la prend. */
 function typeLetter(letter) {
   const g = game();
-  const c = state.cursor;
-  if (!c) return;
-  if (!cellFree(c.row, c.col)) {
-    advanceCursor();
-    if (!cellFree(state.cursor.row, state.cursor.col)) return;
-  }
+  if (!state.cursor || !g) return;
   const used = new Set(state.pending.map((p) => p.tileId));
   const available = state.rackOrder.map((id) => g.rack.find((t) => t.id === id)).filter((t) => t && !used.has(t.id));
   const tile = available.find((t) => t.letter === letter) ?? available.find((t) => t.letter === '?');
@@ -1854,11 +2676,7 @@ function typeLetter(letter) {
     toast(`Vous n’avez pas de ${letter} sur votre chevalet.`, 'error', 2000);
     return;
   }
-  state.pending.push({ tileId: tile.id, row: state.cursor.row, col: state.cursor.col, letter });
-  state.typed.push(tile.id);
-  advanceCursor();
-  schedulePreview();
-  render();
+  placeAtCursor(tile, letter);
 }
 
 function backspace() {
@@ -1938,6 +2756,9 @@ function onPointerDown(event) {
   if (!el || state.exchange) return;
   const g = game();
   if (!g || g.status !== 'playing') return;
+  // Au doigt, la lettre glissée monte au-dessus du doigt, qui cacherait sinon la case visée.
+  const touch = event.pointerType !== 'mouse';
+  const cellWidth = $('.cell')?.getBoundingClientRect().width ?? 30;
   drag = {
     tileId: el.dataset.tileId,
     from: el.dataset.drag,
@@ -1946,10 +2767,35 @@ function onPointerDown(event) {
     source: el,
     ghost: null,
     over: null,
+    lift: touch ? TOUCH_LIFT : 0,
+    cellWidth,
+    size: Math.round(Math.min(54, Math.max(36, cellWidth * 1.6))),
   };
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', cancelDrag);
+}
+
+/**
+ * Où vise le glisser. À la souris, sous le pointeur. Au doigt, la case visée est au-dessus du
+ * doigt (`lift`), qui la cacherait sinon ; près du haut du plateau, le point visé reste sur la
+ * première ligne tant que le doigt est sur le plateau. Sans case visée, le chevalet compte sous
+ * le doigt lui-même : on y range une lettre comme on la poserait sur une table.
+ */
+function dropTarget(current, x, y) {
+  const under = document.elementFromPoint(x, y);
+  let aimY = y - current.lift;
+  if (current.lift) {
+    const board = $('#board')?.getBoundingClientRect();
+    const first = $('#cell-0-0')?.getBoundingClientRect();
+    if (board && first && y >= board.top && y <= board.bottom && x >= board.left && x <= board.right) {
+      aimY = Math.max(aimY, first.top + 1);
+    }
+  }
+  const aimed = current.lift ? document.elementFromPoint(x, aimY) : under;
+  const cell = aimed?.closest('#board .cell') ?? null;
+  const rack = cell ? null : (under?.closest('#rack') ?? null);
+  return { cell, rack, under, aimY };
 }
 
 function onPointerMove(event) {
@@ -1960,18 +2806,23 @@ function onPointerMove(event) {
     if (!tile) return cancelDrag();
     const letter = drag.from === 'board' ? state.pending.find((p) => p.tileId === drag.tileId)?.letter : tile.letter;
     const holder = document.createElement('div');
-    holder.innerHTML = tileHtml(letter ?? '?', { blank: tile.letter === '?', classes: 'drag-ghost' });
+    holder.innerHTML = tileHtml(letter ?? '?', { blank: tile.letter === '?', classes: `drag-ghost ${drag.lift ? 'drag-ghost--lifted' : ''}` });
     drag.ghost = holder.firstElementChild;
+    // Taille réglée par CSSOM (les attributs style sont bloqués par la politique de sécurité).
+    drag.ghost.style.setProperty('--ghost', `${drag.size}px`);
     document.body.append(drag.ghost);
     drag.source.classList.add('is-dragging');
   }
   event.preventDefault();
+  const { cell: target, aimY } = dropTarget(drag, event.clientX, event.clientY);
+  // Au doigt, la lettre flotte juste au-dessus de la case visée, sans la couvrir : son bas est
+  // à plus d'une case du point visé, où qu'il tombe dans la case.
+  const top = drag.lift ? aimY - drag.cellWidth - 4 - drag.size / 2 : event.clientY;
   drag.ghost.style.left = `${event.clientX}px`;
-  drag.ghost.style.top = `${event.clientY}px`;
-  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('.cell');
+  drag.ghost.style.top = `${top}px`;
   if (target !== drag.over) {
     drag.over?.classList.remove('cell--drop');
-    drag.over = target ?? null;
+    drag.over = target;
     drag.over?.classList.add('cell--drop');
   }
 }
@@ -1985,9 +2836,7 @@ function onPointerUp(event) {
     return;
   }
   suppressClickUntil = Date.now() + 300;
-  const under = document.elementFromPoint(event.clientX, event.clientY);
-  const cell = under?.closest('.cell');
-  const rack = under?.closest('#rack');
+  const { cell, rack, under } = dropTarget(current, event.clientX, event.clientY);
   if (cell) {
     const row = Number(cell.dataset.row);
     const col = Number(cell.dataset.col);
@@ -2032,6 +2881,12 @@ async function boot() {
     return;
   }
   state.session = load(SESSION_KEY, sessionStorage);
+  // Lien d'invitation sans place connue pour ce salon : la page d'invitation, en attendant la
+  // réponse du serveur (qui est là, la partie a-t-elle commencé ?).
+  const invited = urlRoomCode();
+  if (invited && !state.session && !(load(PLACES_KEY, localStorage) ?? {})[invited]) {
+    state.invite = { code: invited, loading: true };
+  }
 
   const app = $('#app');
   app.addEventListener('click', onClick);
@@ -2045,16 +2900,38 @@ async function boot() {
   endDialog.addEventListener('close', onEndClose);
   $('#dialog').addEventListener('close', () => placeFeedback());
   document.addEventListener('keydown', onKeyDown);
+  // Premier geste sur la page : l'audio des alertes peut démarrer (règle des navigateurs).
+  document.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+  document.addEventListener('keydown', unlockAudio, { capture: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) stopBlink();
+  });
+  // Accord déjà donné : le service worker des notifications est prêt pour le prochain tour.
+  if (notificationPermission() === 'granted') registerWorker();
+  // Passage d'une mise en page à l'autre (rotation, fenêtre redimensionnée).
+  phoneLayout.addEventListener('change', () => render());
   setInterval(updateTimer, 500);
 
   socket = io({ transports: ['websocket', 'polling'] });
   socket.on('connect', () => {
     state.connected = true;
+    resumeAttempts = 0;
+    if (state.session) {
+      resume(state.session.code, state.session.token, { auto: true });
+    } else {
+      // Rien à reprendre : le bandeau de mise à jour n'a plus de raison d'être.
+      state.restarting = false;
+      if (state.invite?.loading) peekInvite();
+    }
     renderBanner();
-    if (state.session) resume(state.session.code, state.session.token);
   });
   socket.on('disconnect', () => {
     state.connected = false;
+    renderBanner();
+  });
+  // Le serveur va redémarrer (mise à jour) : la partie est sauvegardée et reprendra seule.
+  socket.on('serveur:arret', () => {
+    state.restarting = true;
     renderBanner();
   });
   socket.on('state', onState);
