@@ -1,0 +1,29 @@
+# Mots récents attendus une fois le lexique Grammalecte fusionné
+# (data/grammalecte-mots.txt.gz). Sans ce fichier, ce test est ignoré.
+# Un mot par ligne, accents facultatifs ; « # » commence un commentaire.
+
+# Numérique et emprunts récents
+cliquer
+cliquait
+courriel
+télécharger
+téléchargerons
+pixel
+texto
+zapper
+blog
+selfie
+émoji
+wifi
+tchat
+podcast
+
+# Vie courante
+sudoku
+tofu
+fan
+bio
+
+# Orthographe rectifiée de 1990
+ognon
+nénufar
