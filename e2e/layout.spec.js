@@ -125,6 +125,61 @@ test('fin de partie : bandeau du résultat, « Revanche » à l’écran, et le 
   await expect(other.locator('[data-action="show-end"]')).toBeFocused();
 });
 
+/** Le joueur qui a la main tape ses sept lettres à partir d'une case, vers la droite. */
+async function playSevenFrom(page, row, col) {
+  const letters = await rackLetters(page);
+  await cell(page, row, col).click();
+  for (const letter of letters) await page.keyboard.press(letter);
+  // Un joker prend la lettre tapée qui n'est plus sur le chevalet.
+  for (let i = letters.length; i < 7; i++) await page.keyboard.press('E');
+  await expect(page.locator('.preview--ok')).toBeVisible();
+  await page.locator('[data-action="play"]').click();
+  await expect(page.locator('.turn--mine')).toHaveCount(0);
+}
+
+test('fin de partie en 320 et 375 px : un mot de quatorze lettres passe à la ligne, la boîte ne déborde pas', async ({ openRoom }) => {
+  test.setTimeout(45_000);
+  const { host, guest } = await openRoom({ hostName: 'Alice', guestName: 'Bruno' });
+  const pages = [host.page, guest.page];
+  // Sept lettres au centre (colonnes 4 à 10), puis sept autres de part et d'autre : de la
+  // colonne 0 à la colonne 13, le mot le plus long de la partie a quatorze lettres.
+  const first = await currentPage(pages);
+  await playSevenFrom(first, 7, 4);
+  const second = await currentPage(pages);
+  await playSevenFrom(second, 7, 0);
+  await expect(second.locator('.history li').first()).toBeVisible();
+
+  // Celui qui vient de jouer l'avant-dernier coup abandonne ; l'autre regarde la fin en 320 px.
+  const viewer = pages.find((page) => page !== second);
+  await viewer.setViewportSize({ width: 320, height: 568 });
+  await viewer.locator('[data-action="resign"]:visible').first().click();
+  await viewer.locator('#dialog [value="ok"]').click();
+
+  const dialog = viewer.locator('#end-dialog');
+  await expect(dialog).toHaveAttribute('open', '');
+  const longest = viewer.locator('.highlights li', { hasText: 'Mot le plus long : ' });
+  await expect(longest.locator('.mini-word .tile')).toHaveCount(14);
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+  ]) {
+    await resize(viewer, width, height);
+    const sizes = await dialog.evaluate((d) => {
+      const edge = d.getBoundingClientRect().left + d.clientLeft + d.clientWidth;
+      const right = (selector) => [...d.querySelectorAll(selector)].map((el) => Math.round(el.getBoundingClientRect().right));
+      return {
+        scroll: d.scrollWidth,
+        client: d.clientWidth,
+        edge: Math.round(edge),
+        rights: right('.mini-word, .ranking__pts, .end__actions .btn, [data-action="rematch"]'),
+      };
+    });
+    expect(sizes.scroll, `${width} px : la boîte ne défile pas de côté`).toBeLessThanOrEqual(sizes.client);
+    // Petits jetons, scores du classement et boutons du bas : rien n'est coupé à droite.
+    for (const right of sizes.rights) expect(right, `${width} px : rien ne dépasse le bord de la boîte`).toBeLessThanOrEqual(sizes.edge);
+  }
+});
+
 /** Le joueur qui a la main pose une lettre : au centre d'abord, puis à côté d'une lettre posée. */
 async function playOneLetter(page) {
   const target = await page.evaluate(() => {
@@ -180,9 +235,12 @@ test('grand écran : la partie tient dans la fenêtre, même avec un long histor
   }
   await mover.locator('#tab-history').click();
 
+  // Portables courants aussi : 1366 × 768 et 1280 × 720 moins les barres du navigateur.
   for (const [width, height] of [
     [1280, 800],
     [1024, 700],
+    [1366, 650],
+    [1280, 720],
   ]) {
     await resize(viewer, width, height);
     for (const tab of ['history', 'unseen', 'dico', 'chat']) {
@@ -193,6 +251,12 @@ test('grand écran : la partie tient dans la fenêtre, même avec un long histor
     // Discussion ouverte : son champ et le plateau sont à l'écran.
     expect(await inViewport(viewer.locator('#chat-input')), `${width}×${height} : champ de la discussion à l’écran`).toBe(true);
     expect(await inViewport(viewer.locator('#board')), `${width}×${height} : plateau à l’écran`).toBe(true);
+    // Et ses messages se lisent : la place d'au moins trois messages d'une ligne (2 px près).
+    const list = await viewer.locator('.chat__list').evaluate((el) => {
+      const style = getComputedStyle(el.querySelector('li'));
+      return { height: el.clientHeight, three: 3 * parseFloat(style.lineHeight) + 2 * parseFloat(getComputedStyle(el).rowGap) };
+    });
+    expect(list.height, `${width}×${height} : hauteur de la discussion`).toBeGreaterThanOrEqual(list.three - 2);
   }
 
   // Le coup de l'autre, discussion ouverte : la notification ne cache pas le champ.

@@ -446,6 +446,51 @@ test('téléphone : une lettre préparée sur une case que l’adversaire prend 
   await expect(other.locator('.tile--rack')).toHaveCount(7);
 });
 
+test('case prise : la notification de deux ou trois lignes ne cache ni le plateau, ni le chevalet, ni les actions', async ({ openRoom }) => {
+  test.setTimeout(45_000);
+  // Tablette en hauteur (deux lignes sur la ligne de l'aperçu ou sous le bandeau), téléphone de
+  // 375 px (trois lignes : en lettres plus petites, elles passent sur deux).
+  for (const [width, height] of [
+    [768, 1024],
+    [820, 1180],
+    [375, 667],
+  ]) {
+    const label = `${width}×${height}`;
+    const { host, guest } = await openRoom();
+    const pages = [host.page, guest.page];
+    const me = await currentPage(pages);
+    const other = otherOf(pages, me);
+    await setSize([other], [width, height]);
+    // L'autre prépare son coup en attendant : une lettre sur la case centrale, que le coup prend.
+    await other.locator('.tile--rack:not(.tile--blank)').first().click();
+    await cell(other, 7, 7).click();
+    await expect(cell(other, 7, 7).locator('.tile--pending')).toBeVisible();
+    await playTwoLetters(me);
+
+    const toast = other.locator('#toasts .toast', { hasText: 'a été prise' });
+    await expect(toast).toBeVisible();
+    // Sa place finale, une fois son arrivée jouée.
+    await expect.poll(() => toast.evaluate((el) => el.getAnimations().length)).toBe(0);
+    const shown = await toast.evaluate((el) => {
+      const { top, bottom, left, right } = el.getBoundingClientRect();
+      return { top, bottom, left, right };
+    });
+    const boxes = await other.evaluate(() =>
+      Object.fromEntries(
+        ['#board', '#rack', '.actions'].map((selector) => {
+          const { top, bottom, left, right } = document.querySelector(selector).getBoundingClientRect();
+          return [selector, { top, bottom, left, right }];
+        }),
+      ),
+    );
+    for (const [selector, box] of Object.entries(boxes)) {
+      expect(boxesIntersect(shown, box), `${label} : notification sur ${selector}`).toBe(false);
+    }
+    expect(shown.bottom, `${label} : notification à l’écran`).toBeLessThanOrEqual(height);
+    for (const page of pages) await page.context().close();
+  }
+});
+
 test('téléphone peu haut : « Plus… » mène à Échanger et à Passer', async ({ openRoom }, testInfo) => {
   phoneOnly(testInfo);
   const { host, guest } = await openRoom();

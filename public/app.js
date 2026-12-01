@@ -245,13 +245,16 @@ function withShortBots(text) {
  * - Téléphone et tablette : sous le bandeau s'il reste la place en bas de l'écran (le bandeau
  *   n'y est collé que si la page dépasse), sinon entre le plateau et le bandeau s'il y a la
  *   place, sinon sur la ligne de l'aperçu, entre le chevalet et les actions, si elle y tient.
- *   En dernier recours (message de trois lignes sur le plus petit téléphone), juste au-dessus
+ *   Un message qui ne tient nulle part (trois lignes : un coup et une case prise, en 375 px)
+ *   essaie encore en lettres plus petites (data-tight sur elle, voir style.css) : deux lignes,
+ *   sous le bandeau ou sur l'aperçu. En dernier recours (le même message en 320 px), juste au-dessus
  *   du bandeau, sur le bas du plateau.
  */
 function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toast:last-child')) {
   if (!box) return;
   delete box.dataset.over;
   delete box.dataset.single;
+  if (el) delete el.dataset.tight;
   const inGame = box.parentElement === document.body && el && $('#app .game');
   if (!inGame) {
     box.style.removeProperty('--toast-bottom');
@@ -274,25 +277,32 @@ function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toas
   const dock = $('#app .game__dock');
   if (!dock) return;
   const { top, bottom } = dock.getBoundingClientRect();
-  const height = el.getBoundingClientRect().height;
-  const room = height + 12;
-  if (innerHeight - bottom >= room || top <= 0) {
-    set(6);
-    return;
-  }
   const above = () => set(innerHeight - top + 6);
   const board = $('#board')?.getBoundingClientRect();
-  if (!board || top - board.bottom >= room - 6) return above();
-  // Sur l'aperçu, centrée sur sa ligne, sans toucher le chevalet ni les actions.
   const preview = $('#app .dock__preview')?.getBoundingClientRect();
   const rack = $('#rack')?.getBoundingClientRect();
   const actions = $('#app .actions')?.getBoundingClientRect();
-  if (!preview?.height || !rack || !actions || actions.top - rack.bottom < height + 2) return above();
-  const middle = (Math.max(rack.bottom, preview.top) + Math.min(actions.top, preview.bottom)) / 2;
-  const center = Math.min(actions.top - 1 - height / 2, Math.max(rack.bottom + 1 + height / 2, middle));
-  set(innerHeight - center - height / 2);
-  // L'aperçu s'efface le temps de la notification (style.css) : pas de texte qui dépasse.
-  box.dataset.over = 'preview';
+  // La place d'une notification de cette hauteur, ou null si elle n'en a aucune hors du plateau.
+  const spot = (height) => {
+    if (innerHeight - bottom >= height + 12 || top <= 0) return () => set(6);
+    if (!board || top - board.bottom >= height + 6) return above;
+    // Sur l'aperçu, centrée sur sa ligne, sans toucher le chevalet ni les actions.
+    if (!preview?.height || !rack || !actions || actions.top - rack.bottom < height + 2) return null;
+    return () => {
+      const middle = (Math.max(rack.bottom, preview.top) + Math.min(actions.top, preview.bottom)) / 2;
+      const center = Math.min(actions.top - 1 - height / 2, Math.max(rack.bottom + 1 + height / 2, middle));
+      set(innerHeight - center - height / 2);
+      // L'aperçu s'efface le temps de la notification (style.css) : pas de texte qui dépasse.
+      box.dataset.over = 'preview';
+    };
+  };
+  let place = spot(el.getBoundingClientRect().height);
+  if (!place) {
+    el.dataset.tight = '';
+    place = spot(el.getBoundingClientRect().height);
+    if (!place) delete el.dataset.tight;
+  }
+  (place ?? above)();
 }
 
 /**
