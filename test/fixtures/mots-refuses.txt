@@ -1,0 +1,250 @@
+# Mots qui doivent rester refusés (test/dictionary-corpus.test.js).
+# Un mot par ligne, accents facultatifs ; « # » commence un commentaire.
+# HOUSE, PEOPLE et WATER ne sont pas ici : les dictionnaires usuels les donnent
+# comme noms communs français (musique house, presse people, les waters).
+# BELGIQUE n'y est plus : Morphalou et le Wiktionnaire en font un adjectif ancien
+# (« la Gaule belgique »). BECAUSE et WHAT viennent de data/retraits.txt.
+
+# Mots anglais non francisés
+and
+with
+you
+yes
+because
+should
+which
+would
+could
+their
+there
+when
+what
+where
+
+# Formes fautives
+mangeer
+chevals
+bijous
+prendu
+venirai
+mourirai
+courirai
+cheveus
+genous
+finissai
+allerons
+mangearent
+
+# Sigles
+sncf
+tgv
+rer
+hlm
+pdg
+dvd
+tva
+onu
+otan
+vtt
+bcbg
+
+# Unités
+kg
+km
+cm
+mm
+ml
+cl
+dl
+hl
+mg
+ms
+ns
+kw
+kwh
+mhz
+ghz
+hz
+mn
+
+# Abréviations
+mme
+mlle
+etc
+ph
+min
+dep
+eme
+div
+var
+cf
+ibid
+apr
+env
+
+# Noms propres sans homographe commun
+france
+europe
+afrique
+allemagne
+espagne
+italie
+québec
+marseille
+toulouse
+lyon
+normandie
+bretagne
+google
+facebook
+microsoft
+renault
+peugeot
+dupont
+michel
+nicolas
+strasbourg
+grenoble
+mitterrand
+sarkozy
+netflix
+insee
+urssaf
+cnil
+
+# Homographes de noms propres que seul le Wiktionnaire donne comme noms communs :
+# refusés par la règle de scripts/build-lexiques.mjs (voir data/SOURCES.md)
+paul
+tokyo
+staline
+linux
+wikipédia
+
+# Fautes, formes non standard et graphies du français inclusif (Wiktionnaire)
+zoiseau
+viendez
+journals
+guetto
+disgression
+parmis
+croivent
+infractus
+traduîmes
+reconduissent
+lecteurice
+toustes
+
+# Formes du français inclusif que le Wiktionnaire ne classe pas comme telles : néopronoms et
+# doubles flexions reconnus à leur glose (scripts/build-lexiques.mjs) ; youtubaire dans
+# data/retraits.txt
+elleux
+ellui
+ilelle
+éditeurice
+éditeurices
+chanteureuse
+chanteureuses
+youtubaire
+youtubaires
+
+# Préfixe re- répété trois fois ou plus, par plaisanterie (scripts/build-lexiques.mjs)
+rererecommencer
+rerereregarder
+rerererefaire
+rerererefaisons
+
+# Fautes et variantes que le Wiktionnaire est seul à donner (gloses « Orthographe non
+# conventionnelle de », « Graphie alternative à … non-approuvée », « Variante orthographique
+# du nom », « Faute de prononciation et d’orthographe de », « Orthographe parfois rencontrée
+# pour » : voir VARIANT_OF_GLOSS et MISSPELLING_GLOSS dans scripts/build-lexiques.mjs)
+rattrapper
+dimention
+autocthone
+autocthones
+pestacle
+pestacles
+troix
+redéclancher
+redéclanchait
+assujétir
+pathogénécité
+acastiller
+alable
+camenbert
+aréoport
+kirielle
+reléguable
+
+# Langage SMS et abréviations du Wiktionnaire
+kdo
+koi
+foto
+rdv
+
+# Abréviations typographiques et fragments d'élision que seule la liste de base donne
+# (DEFAULT_EXCLUSIONS de src/dictionary.js)
+fig
+janv
+juill
+lat
+réf
+men
+jusqu
+lorsqu
+# Pluriels que le Wiktionnaire donne pour les apocopes « fig » et « réf » : refusés avec le
+# singulier, que Grammalecte refuse (scripts/build-lexiques.mjs)
+figs
+réfs
+
+# Fragments latins et italiens (data/retraits.txt)
+dei
+più
+
+# Vocabulaire nadsat de L'Orange mécanique : règle de scripts/build-lexiques.mjs, avec les
+# formes de ses lemmes ; « britva » est dans data/retraits.txt
+dévotchka
+dévotchkas
+bratchni
+bratchnis
+bézoumni
+bézoumnie
+moloko
+droogies
+tolchoquer
+tolchoquait
+golivok
+gulliver
+bidonsker
+brossater
+britva
+britvas
+
+# Mots formés sur des noms de logiciels et de services en ligne, refusés comme noms propres
+# (WIKTIONNAIRE_BRAND_LEMMAS de scripts/build-lexiques.mjs), avec leurs formes
+googler
+googlerai
+googliser
+googlisons
+googleliser
+googleur
+googlable
+dégoogliser
+qwanter
+qwantons
+qwantiser
+picaser
+picasait
+facebooker
+facebookait
+facebookien
+tiktoker
+tiktokiser
+whatsapper
+snapchatter
+skyper
+netflixiser
+airbnbiser
+airdroper
+photoshoper
+photoshopé
+blablacariste

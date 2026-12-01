@@ -47,3 +47,9 @@ YOD
 YODS
 ZEF
 ZEFS
+
+# Mots courants que les règles des lexiques libres écartent (voir data/SOURCES.md)
+IEL       # pronom de Grammalecte : la règle des mots courts l'écarterait, le Wiktionnaire n'étant plus une seconde source (ses formes inclusives sont écartées)
+SMIC      # salaire minimum, sigle devenu nom commun (SMICARD est accepté) ; le Wiktionnaire le range parmi les acronymes
+SMICS
+ZAD       # zone à défendre (ZADISTE est accepté) : mot de 3 lettres que seul le Wiktionnaire donne ; ZADS vient du Wiktionnaire

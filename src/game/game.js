@@ -276,4 +276,69 @@ export class Game {
       end: this.end,
     };
   }
+
+  /**
+   * Instantané complet de la partie, pour la sauvegarde. Le sac garde son ordre :
+   * après restauration, les tirages continuent à l'identique.
+   */
+  toJSON() {
+    const tile = ({ id, letter }) => ({ id, letter });
+    return {
+      board: this.board.map((row) =>
+        row.map((cell) =>
+          cell ? { letter: cell.letter, blank: cell.blank, playerId: cell.playerId, turn: cell.turn } : null,
+        ),
+      ),
+      bag: this.bag.map(tile),
+      players: this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.score,
+        rack: p.rack.map(tile),
+        resigned: p.resigned,
+        endAdjustment: p.endAdjustment,
+      })),
+      currentIndex: this.currentIndex,
+      turn: this.turn,
+      status: this.status,
+      history: structuredClone(this.history),
+      scorelessStreak: this.scorelessStreak,
+      lastMove: this.lastMove.map(({ row, col }) => ({ row, col })),
+      end: this.end ? structuredClone(this.end) : null,
+    };
+  }
+
+  /**
+   * Reconstruit une partie sauvegardée par toJSON(). Passe par le constructeur, sans quoi
+   * les méthodes privées seraient inaccessibles, puis remplace chaque champ par une copie.
+   * Les champs facultatifs absents prennent leur valeur par défaut.
+   */
+  static fromJSON(data, { isWord, random } = {}) {
+    const game = new Game({ players: data.players.map(({ id, name }) => ({ id, name })), isWord, random });
+    const tile = ({ id, letter }) => ({ id, letter });
+    game.board = data.board.map((row) =>
+      row.map((cell) =>
+        cell
+          ? { letter: cell.letter, blank: Boolean(cell.blank), playerId: cell.playerId ?? null, turn: cell.turn ?? 0 }
+          : null,
+      ),
+    );
+    game.bag = data.bag.map(tile);
+    game.players = data.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score ?? 0,
+      rack: (p.rack ?? []).map(tile),
+      resigned: Boolean(p.resigned),
+      endAdjustment: p.endAdjustment ?? 0,
+    }));
+    game.currentIndex = data.currentIndex ?? 0;
+    game.turn = data.turn ?? 1;
+    game.status = data.status ?? 'playing';
+    game.history = structuredClone(data.history ?? []);
+    game.scorelessStreak = data.scorelessStreak ?? 0;
+    game.lastMove = (data.lastMove ?? []).map(({ row, col }) => ({ row, col }));
+    game.end = data.end ? structuredClone(data.end) : null;
+    return game;
+  }
 }

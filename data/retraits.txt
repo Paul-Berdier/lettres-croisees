@@ -1,3 +1,16 @@
 # Mots retirés du dictionnaire (un mot par ligne, accents facultatifs).
 # Les abréviations d'unités (KG, KM, CM…) sont déjà retirées par défaut.
 # Les lignes commençant par # sont ignorées. Redémarrez le serveur après modification.
+
+# Mots isolés des lexiques libres (scripts/build-lexiques.mjs), refusés à la main :
+VIENDEZ   # faute volontaire (« venez ») gardée par le tableau du verbe régional « viendre » (Wiktionnaire)
+JOURNALS  # pluriel fautif de journal (Morphalou 2 ; le Wiktionnaire le donne comme fautif)
+BECAUSE   # anglais non francisé (DELA via Morphalou, Wiktionnaire)
+WHAT      # anglais non francisé (Wiktionnaire)
+AUTHENCITE  # « authencité », faute pour « authenticité » que le Wiktionnaire donne comme rare
+DEI       # fragment latin (« agnus dei », « opus dei »), adjectif invariable de Grammalecte et Morphalou
+PIU       # « più », adverbe italien des indications musicales (« più forte ») : Morphalou, Wiktionnaire
+BRITVA    # « rasoir » en nadsat (L'Orange mécanique) ; le Wiktionnaire ne le rattache qu'au russe,
+BRITVAS   # la règle nadsat de scripts/build-lexiques.mjs ne le reconnaît donc pas
+YOUTUBAIRE   # forme neutre de youtubeur (français inclusif) que le Wiktionnaire ne range pas parmi les formes inclusives
+YOUTUBAIRES

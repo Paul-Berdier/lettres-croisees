@@ -1,0 +1,110 @@
+# Mots récents et mots apportés par les lexiques libres de data/ (voir data/SOURCES.md),
+# pour la plupart absents de la liste de base seule (test/dictionary-corpus.test.js).
+# Un mot par ligne, accents facultatifs ; « # » commence un commentaire.
+
+# Numérique et emprunts récents
+cliquer
+cliquait
+courriel
+télécharger
+téléchargerons
+pixel
+texto
+zapper
+blog
+selfie
+émoji
+wifi
+tchat
+podcast
+
+# Vie courante
+sudoku
+tofu
+fan
+bio
+
+# Mots courants que les règles des lexiques écarteraient : sigles devenus noms communs
+# (covid, zad : PROPER_NOUN_HOMOGRAPH_ALLOWED ; zad, smic : data/ajouts.txt) et « iel »
+# (data/ajouts.txt, règle des mots courts)
+covid
+covids
+zad
+zads
+smic
+smics
+iel
+
+# Orthographe rectifiée de 1990
+ognon
+nénufar
+
+# Mots courts et emprunts réclamés par les joueurs
+wu
+qi
+ka
+ok
+aa
+zen
+mails
+emojis
+selfies
+
+# Prénoms qui sont aussi des noms communs : ils restent
+pierre
+jean
+marie
+
+# Mots que seuls Morphalou ou le Wiktionnaire apportent
+dystopie
+téléverser
+binger
+froissartage
+chourrer
+gibbsite
+coloc
+
+# Homographes de noms propres que seul le Wiktionnaire donne (voir data/SOURCES.md) :
+# infinitifs homographes d'un nom de famille ou d'un lieu du seul Wiktionnaire, leurs
+# conjugaisons, et noms communs de PROPER_NOUN_HOMOGRAPH_ALLOWED
+moller
+mollait
+farmer
+farmons
+kieffer
+maxer
+anger
+twittait
+riad
+riads
+claret
+sango
+chamorro
+trâlée
+purim
+walhalla
+
+# Voisins des règles nadsat et des marques, qui restent (voir data/SOURCES.md) : le sens
+# courant de « charlot », « dacodac » (familier), le nom de l'argot lui-même, « picasser »
+# (cri du pivert) et les mots tirés d'une marque devenue nom commun
+charlot
+dacodac
+nadsat
+picasser
+picassure
+karchériser
+scotcher
+# Familles de marques dont Grammalecte donne déjà un mot (instagrameur, youtubeur, ubérisation)
+instagrammer
+youtubeur
+ubériser
+
+# Voisins des règles du français inclusif et du préfixe re- répété, qui restent : un autre
+# sens (« collaire », relatif au cou ; « menestre », potage ; « cauz », mesure ancienne), un mot
+# qui parle de ces personnes (« enby ») et les mots à double préfixe re-
+collaire
+menestre
+cauz
+enby
+rerégler
+rerefaire
