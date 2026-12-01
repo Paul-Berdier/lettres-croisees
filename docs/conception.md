@@ -96,7 +96,7 @@ réunit quatre listes libres, chacune dans son propre fichier et sous sa propre 
 - `public/` : interface (HTML, CSS, JavaScript natif).
 - `src/store.js` : sauvegarde des salons sur disque et restauration au démarrage.
 - `src/process.js` : arrêt propre sur SIGTERM, sauvegarde d'urgence en cas de plantage.
-- Railway : `node src/server.js`, contrôle de santé sur `/health`, port fourni par `PORT`,
+- Railway : `exec node src/server.js`, contrôle de santé sur `/health`, port fourni par `PORT`,
   volume monté sur `/data`.
 
 ## Ordinateur
