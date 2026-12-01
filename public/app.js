@@ -970,30 +970,39 @@ function homeView() {
       )}">Reprendre ma place</button></div>`,
     )
     .join('');
+  // Une seule action principale : rejoindre (lien d'invitation), sinon jouer contre
+  // l'ordinateur, sinon créer un salon. Après un salon perdu, la carte « Partie introuvable »
+  // porte la sienne.
+  const solo = botLevels().length > 0;
+  let primary = 'create';
+  if (code) primary = 'join';
+  else if (lost) primary = null;
+  else if (solo) primary = 'solo';
+  const btn = (action) => `btn ${primary === action ? 'btn--primary' : ''}`;
   return `
   <main class="home">
     <h1 tabindex="-1">${plaque()}</h1>
+    <div class="hero-tiles" aria-hidden="true">${[...'JOUER'].map((letter) => tileHtml(letter)).join('')}</div>
     ${lost}
-    <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français${
-      botLevels().length ? ', ou faites une partie contre l’ordinateur' : ''
-    }.</p>
+    <p class="home__lead">Des mots croisés à plusieurs, chacun sur son écran.</p>
     ${resume}
     <form class="home__form card" id="home-form" novalidate>
       ${nameField(name)}
-      <div class="home__choices">
-        <div class="choice">
-          <h2>Nouvelle partie</h2>
-          <p>Vous serez l’hôte : vous lancez la partie quand tout le monde est arrivé.</p>
-          <button type="button" class="btn ${code || lost ? '' : 'btn--primary'}" data-action="create">Créer un salon</button>
+      <div class="home__choices ${solo ? '' : 'home__choices--single'}">
+        ${soloChoice(btn('solo'))}
+        <div class="choice choice--friends">
+          <h2>Avec des amis</h2>
+          <p>Créez un salon et envoyez-leur le code, ou entrez celui qu’on vous a donné.</p>
+          <div class="choice__actions">
+            <button type="button" class="${btn('create')}" data-action="create">Créer un salon</button>
+            <div class="join-row">
+              <label class="field"><span>Code reçu</span>
+                <input id="code" name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(code)}" placeholder="ex. K7RQ2">
+              </label>
+              <button type="button" class="${btn('join')}" data-action="join">Rejoindre</button>
+            </div>
+          </div>
         </div>
-        <div class="choice">
-          <h2>Rejoindre un salon</h2>
-          <label class="field"><span>Code reçu</span>
-            <input id="code" name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(code)}" placeholder="K7RQ2">
-          </label>
-          <button type="button" class="btn ${code ? 'btn--primary' : ''}" data-action="join">Rejoindre</button>
-        </div>
-        ${soloChoice()}
       </div>
     </form>
     <button class="btn btn--link" data-action="rules">Règles du jeu</button>
@@ -1016,19 +1025,17 @@ function levelOptions(selected) {
     .join('');
 }
 
-/** Troisième choix de l'accueil : une partie seul contre l'ordinateur, lancée tout de suite. */
-function soloChoice() {
+/** Premier choix de l'accueil : une partie seul contre l'ordinateur, lancée tout de suite. */
+function soloChoice(buttonClass) {
   if (!botLevels().length) return '';
   return `<div class="choice choice--solo">
-          <div class="choice__text">
-            <h2>Jouer contre l’ordinateur</h2>
-            <p>Une partie seul, tout de suite. L’ordinateur joue de vrais mots du dictionnaire.</p>
-          </div>
-          <div class="choice__row">
+          <h2>Jouer maintenant</h2>
+          <p>Contre l’ordinateur, tout de suite.</p>
+          <div class="choice__actions choice__row">
             <label class="field"><span>Niveau</span>
               <select id="solo-level" name="level">${levelOptions(preferredLevel())}</select>
             </label>
-            <button type="button" class="btn" data-action="solo">Lancer la partie</button>
+            <button type="button" class="${buttonClass}" data-action="solo">Lancer la partie</button>
           </div>
         </div>`;
 }
@@ -1159,22 +1166,29 @@ function lobbyView(room) {
   lobbyTakeover = takeOver;
   const isHost = room.hostId === room.you || takeOver;
   const link = `${location.origin}/?salon=${room.code}`;
+  // Chaque place est un jeton : l'initiale du joueur (et son point « en ligne »), la tête de
+  // robot de l'ordinateur, ou un jeton en pointillés pour une place libre.
   const seats = Array.from({ length: 4 }, (_, i) => {
     const p = room.players[i];
-    if (!p) return `<li class="empty-seat">Place libre</li>`;
+    if (!p) return `<li class="empty-seat"><span class="seat__tile seat__tile--empty" aria-hidden="true"></span>Place libre</li>`;
     if (p.bot) {
       const remove = isHost
         ? `<button type="button" class="btn btn--quiet lobby__remove" id="remove-${esc(p.id)}" data-action="remove-bot" data-bot-id="${esc(
             p.id,
           )}">Retirer<span class="sr-only"> ${esc(p.name)}</span></button>`
         : '';
-      return `<li class="is-bot"><span class="tag tag--bot">robot</span>
-      <span>${esc(p.name)}</span>${remove}</li>`;
+      return `<li class="is-bot" data-player-id="${esc(p.id)}"><span class="seat__tile seat__tile--bot" aria-hidden="true">${botMark()}</span>
+      <span class="seat__who"><span class="seat__name">${esc(p.name)}</span> <span class="tag tag--bot">ordinateur</span></span>${remove}</li>`;
     }
-    return `<li><span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
-      <span>${esc(p.name)}</span>
+    const initial = ([...String(p.name).trim()][0] ?? '?').toUpperCase();
+    return `<li data-player-id="${esc(p.id)}"><span class="seat__mark">${tileHtml(initial, {
+      noValue: true,
+      classes: 'seat__tile',
+      attrs: 'aria-hidden="true"',
+    })}<span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span></span>
+      <span class="seat__who"><span class="seat__name">${esc(p.name)}</span>
       ${p.id === room.hostId ? '<span class="tag">hôte</span>' : ''}
-      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}
+      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}</span>
       <span class="sr-only">, ${p.connected ? 'en ligne' : 'hors ligne'}</span></li>`;
   }).join('');
   const options = state.config.turnDurations
@@ -1189,10 +1203,12 @@ function lobbyView(room) {
           <button type="button" class="btn" data-action="add-bot">Ajouter l’ordinateur</button>
         </div>`
       : '';
+  // À gauche (en haut sur téléphone) : l'invitation, les joueurs et « Lancer la partie », qui
+  // reste au bas de l'écran du téléphone. À droite : les réglages et la discussion.
   return `
   <header class="topbar">${plaque(true)}<span class="topbar__spacer"></span>
     <button class="btn btn--quiet" data-action="rules">Règles</button>
-    <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+    <button class="btn btn--quiet" data-action="leave"><span>Quitter<span class="leave__more"> le salon</span></span></button>
   </header>
   <main class="lobby">
     <section class="lobby__main card">
@@ -1208,23 +1224,11 @@ function lobbyView(room) {
           ${navigator.share ? `<button class="btn btn--quiet" data-action="share-link" data-link="${esc(link)}">Partager…</button>` : ''}
         </div>
       </div>
-      <div>
+      <div class="lobby__seats">
         <h2>Joueurs (${room.players.length}/4)</h2>
         ${seriesLine(room, 'lobby')}
         <ul class="lobby__players">${seats}</ul>
         ${addBot}
-      </div>
-      <div class="lobby__settings">
-        ${
-          isHost
-            ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>
-               <label class="field"><span>Vérifier un mot pendant la partie</span><select id="word-check" data-keep="false">
-                 <option value="oui" ${check ? 'selected' : ''}>Autorisé</option>
-                 <option value="non" ${check ? '' : 'selected'}>Interdit</option>
-               </select></label>`
-            : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>
-               <p class="hint">Vérifier un mot pendant la partie : ${check ? 'autorisé' : 'interdit'}</p>`
-        }
       </div>
       <div class="lobby__start">
         ${
@@ -1235,19 +1239,36 @@ function lobbyView(room) {
             : `<p class="hint">En attente du lancement par ${esc(playerName(room.hostId))}…</p>`
         }
       </div>
-      <div class="alerts">
-        <h2>Alertes</h2>
-        <p class="hint">${alertsHint()}</p>
-        <div class="alerts__actions">
-          ${soundButton()}
-          ${notifyButton()}
+    </section>
+    <aside class="lobby__side">
+      <section class="card lobby__prefs" aria-labelledby="prefs-title">
+        <h2 id="prefs-title">Réglages</h2>
+        <div class="lobby__settings">
+          ${
+            isHost
+              ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>
+                 <label class="field"><span>Vérifier un mot pendant la partie</span><select id="word-check" data-keep="false">
+                   <option value="oui" ${check ? 'selected' : ''}>Autorisé</option>
+                   <option value="non" ${check ? '' : 'selected'}>Interdit</option>
+                 </select></label>`
+              : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>
+                 <p class="hint">Vérifier un mot pendant la partie : ${check ? 'autorisé' : 'interdit'}</p>`
+          }
         </div>
-      </div>
-    </section>
-    <section class="card tabs">
-      <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
-      <div class="tabs__panel">${chatView(room)}</div>
-    </section>
+        <div class="alerts">
+          <h3>Alertes</h3>
+          <p class="hint">${alertsHint()}</p>
+          <div class="alerts__actions">
+            ${soundButton()}
+            ${notifyButton()}
+          </div>
+        </div>
+      </section>
+      <section class="card tabs">
+        <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
+        <div class="tabs__panel">${chatView(room)}</div>
+      </section>
+    </aside>
   </main>`;
 }
 
@@ -1515,15 +1536,18 @@ const SHOW_END = '<button class="btn" data-action="show-end">Voir les résultats
 function dockView(room, g, mine, canAct) {
   const showEnd = g.status === 'ended' && state.endDismissed;
   if (!mine || mine.resigned) {
-    const text = mine
-      ? 'Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.'
-      : 'Vous regardez cette partie : vous pourrez jouer à la prochaine.';
+    let text = 'Vous regardez cette partie : vous pourrez jouer à la prochaine.';
+    if (mine && g.status === 'ended') text = 'Partie terminée. Vous aviez abandonné.';
+    else if (mine) text = 'Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.';
     return `<div class="notice"><p>${text}</p>${showEnd ? SHOW_END : ''}</div>`;
   }
   const myTurn = isMyTurn();
   const current = g.players.find((p) => p.id === g.currentPlayerId);
   const pendingIds = new Set(state.pending.map((p) => p.tileId));
   const rackById = new Map(g.rack.map((t) => [t.id, t]));
+  // Curseur posé sur le plateau : toucher une lettre l'écrit à la suite, elle ne se « choisit »
+  // pas. Les lettres ne sont donc pas des boutons à bascule ; la consigne les décrit.
+  const atCursor = Boolean(state.cursor) && !state.selectedTileId && !state.exchange;
   const rack = state.rackOrder
     .map((id) => rackById.get(id))
     .filter(Boolean)
@@ -1778,7 +1802,7 @@ function chatView(room) {
     .map((m) => `<li><b>${esc(m.name)}</b>${esc(m.text)}</li>`)
     .join('');
   return `<div class="chat">
-    ${items ? `<ul class="chat__list" data-scroll="chat" data-stick="bottom">${items}</ul>` : '<p class="empty">Pas encore de message.</p>'}
+    ${items ? `<ul class="chat__list" data-scroll="chat" data-stick="bottom">${items}</ul>` : '<p class="empty">Pas encore de message. Dites bonjour !</p>'}
     <form class="chat__form" id="chat-form">
       <label class="sr-only" for="chat-input">Message</label>
       <input id="chat-input" name="text" maxlength="300" autocomplete="off" placeholder="Écrire un message">
@@ -1819,27 +1843,32 @@ function listWords(words) {
   return `${words.slice(0, -1).join(', ')} et ${words.at(-1)}`;
 }
 
+/** Un mot en petits jetons (dessin seulement), suivi du mot lu par les lecteurs d'écran. */
+const miniWord = (word) =>
+  `<span class="mini-word" aria-hidden="true">${[...String(word)].map((ch) => tileHtml(ch, { noValue: true })).join('')}</span><span class="sr-only">${esc(
+    word,
+  )}</span>`;
+
 function highlightsView(g, { perPlayer, topMove, longestWord }) {
+  // Lignes en HTML : chaque partie de texte est échappée.
   const lines = [];
   if (topMove) {
     lines.push(
-      `Meilleur coup : ${playerName(topMove.playerId)}, ${listWords(topMove.words)}, ${topMove.score} ${plural(
-        topMove.score,
-        'point',
-        'points',
-      )}${topMove.turn ? ` (tour ${topMove.turn})` : ''}`,
+      `${esc(`Meilleur coup : ${playerName(topMove.playerId)}, `)}${listWords(topMove.words.map(miniWord))}${esc(
+        `, ${topMove.score} ${plural(topMove.score, 'point', 'points')}${topMove.turn ? ` (tour ${topMove.turn})` : ''}`,
+      )}`,
     );
   }
   const bingos = g.players
     .filter((p) => perPlayer[p.id]?.bingos > 0)
     .sort((a, b) => perPlayer[b.id].bingos - perPlayer[a.id].bingos)
     .map((p) => `${p.name} ×${perPlayer[p.id].bingos}`);
-  if (bingos.length) lines.push(`7 lettres : ${bingos.join(', ')}`);
-  if (longestWord) lines.push(`Mot le plus long : ${longestWord.word} (${playerName(longestWord.playerId)})`);
+  if (bingos.length) lines.push(esc(`7 lettres : ${bingos.join(', ')}`));
+  if (longestWord) lines.push(esc(`Mot le plus long : ${longestWord.word} (${playerName(longestWord.playerId)})`));
   if (!lines.length) return '';
   return `<section class="highlights" aria-labelledby="highlights-title">
       <h3 id="highlights-title">Faits marquants</h3>
-      <ul>${lines.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>
+      <ul>${lines.map((line) => `<li>${line}</li>`).join('')}</ul>
     </section>`;
 }
 
@@ -1873,17 +1902,22 @@ function endView(room, g) {
     })
     .join('');
   const isHost = room.hostId === room.you;
-  return `<div class="end">
+  // Le titre est le nom de la boîte (lu à l'ouverture) : son texte ne change pas, l'étoile
+  // du gagnant est dessinée en CSS. « Revanche » et les autres boutons restent au bas de la
+  // boîte, visibles sans la faire défiler.
+  return `<div class="end ${winners.length ? 'end--won' : ''}">
       <h2 id="end-title" tabindex="-1">${esc(endTitle(room, g))}</h2>
       <p class="end__reason" id="end-reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
       ${seriesLine(room, 'end')}
       <ol class="ranking">${rows}</ol>
       ${highlightsView(g, highlights)}
-      ${rematchView(room)}
-      <div class="end__actions">
-        ${isHost ? '<button class="btn" data-action="back-to-lobby">Changer les réglages</button>' : ''}
-        <button class="btn" data-action="hide-end">Voir le plateau</button>
-        <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+      <div class="end__footer">
+        ${rematchView(room)}
+        <div class="end__actions">
+          ${isHost ? '<button class="btn btn--quiet" data-action="back-to-lobby">Changer les réglages</button>' : ''}
+          <button class="btn btn--quiet" data-action="hide-end">Voir le plateau</button>
+          <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+        </div>
       </div>
     </div>`;
 }
@@ -1898,7 +1932,7 @@ function rematchView(room) {
   const enough = room.players.length >= 2;
   return `<div class="rematch">
       <button class="btn ${mine ? '' : 'btn--primary'}" data-action="rematch" ${enough ? '' : 'disabled'} aria-describedby="rematch-hint">${
-        mine ? 'Je ne suis plus partant·e' : 'Revanche'
+        mine ? 'Annuler ma revanche' : 'Revanche'
       }</button>
       <p class="hint" id="rematch-hint">${esc(rematchHint(room))}</p>
     </div>`;
@@ -3001,10 +3035,15 @@ function onSubmit(event) {
 let homeBusy = false;
 
 /**
- * Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon créer.
- * L'invitation dit elle-même ce que fait son bouton principal (data-intent).
+ * Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon l'action
+ * principale affichée (jouer contre l'ordinateur), sinon créer. L'invitation dit elle-même ce
+ * que fait son bouton principal (data-intent).
  */
-const homeIntent = (form) => form.dataset.intent ?? (cleanCode(form.elements.code.value).length === 5 ? 'join' : 'create');
+function homeIntent(form) {
+  if (form.dataset.intent) return form.dataset.intent;
+  if (cleanCode(form.elements.code.value).length === 5) return 'join';
+  return form.querySelector('.btn--primary')?.dataset.action === 'solo' ? 'solo' : 'create';
+}
 
 /**
  * Entrée refusée depuis une invitation : la page d'invitation passe dans l'état qui convient

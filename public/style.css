@@ -351,6 +351,47 @@ textarea {
 .plaque--small .plaque__name {
   font-size: 19px;
   line-height: 1;
+  white-space: nowrap;
+}
+
+/* La plaque de la barre du haut garde sa largeur : ce sont les boutons qui se serrent. */
+.topbar .plaque {
+  flex: none;
+}
+
+/* Écran très étroit : « Quitter » seul à l'écran (le bouton reste « Quitter le salon »), une
+   plaque un peu plus petite et des boutons plus serrés. Si la police de secours est plus large
+   que Barlow, les boutons du salon passent à la ligne plutôt que de déborder. */
+@media (max-width: 400px) {
+  .plaque--small .plaque__inner {
+    padding-inline: 10px;
+  }
+
+  .plaque--small .plaque__name {
+    font-size: var(--fs-3);
+  }
+
+  .topbar:not(.topbar--game) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .topbar:not(.topbar--game) .btn {
+    padding-inline: var(--sp-2);
+  }
+
+  .leave__more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* ---------- Accueil ---------- */
@@ -358,36 +399,64 @@ textarea {
 .home {
   width: min(100% - 32px, 760px);
   margin: 0 auto;
-  padding: 48px 0 40px;
+  padding: var(--sp-6) 0 40px;
   display: grid;
-  gap: 24px;
+  gap: 18px;
   justify-items: center;
+}
+
+/* Cinq jetons de buis sous la plaque, posés de travers comme sur une table. Immobiles : c'est
+   le premier affichage. */
+.hero-tiles {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.hero-tiles .tile {
+  width: clamp(44px, 12vw, 52px);
+  height: clamp(44px, 12vw, 52px);
+  font-size: clamp(27px, 7.4vw, 32px);
+  box-shadow: inset 0 -3px 0 var(--buis-edge), 0 2px 4px rgb(20 30 50 / 0.2);
+}
+
+.hero-tiles .tile:nth-child(odd) {
+  transform: rotate(-1.5deg);
+}
+
+.hero-tiles .tile:nth-child(even) {
+  transform: rotate(1.5deg);
 }
 
 .home__lead {
   max-width: 34em;
   text-align: center;
-  font-size: 18px;
+  text-wrap: balance;
+  font-size: var(--fs-3);
   color: var(--muted);
 }
 
 .home__form {
   width: 100%;
-  padding: 24px;
+  padding: var(--sp-5);
   display: grid;
-  gap: 22px;
+  gap: 20px;
 }
 
+/* Deux choix de même poids : jouer tout de suite, ou avec des amis. */
 .home__choices {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  gap: var(--sp-4);
+}
+
+.home__choices--single {
+  grid-template-columns: 1fr;
 }
 
 .choice {
-  display: grid;
-  gap: 10px;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
   padding: 18px;
   border-radius: var(--r-m);
   background: var(--panel-soft);
@@ -395,47 +464,58 @@ textarea {
 
 .choice h2 {
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: var(--fs-5);
   font-weight: 600;
 }
 
 .choice p {
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-2);
 }
 
-.choice .btn {
-  justify-self: start;
-}
-
-/* « Jouer contre l'ordinateur » : sur toute la largeur, sous les deux autres choix. */
-.choice--solo {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 10px 16px;
-}
-
-.choice__text {
+/* Les boutons des deux cartes s'alignent en bas. */
+.choice__actions {
+  margin-top: auto;
   display: grid;
-  gap: 10px;
+  gap: var(--sp-3);
+  justify-items: start;
 }
 
 .choice__row {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .choice__row .field {
-  min-width: 9em;
+  flex: 1 1 8em;
+  min-width: 8em;
+}
+
+.join-row {
+  display: flex;
+  align-items: end;
+  gap: var(--sp-2);
+  justify-self: stretch;
+}
+
+.join-row .field {
+  flex: 1;
+  min-width: 0;
 }
 
 #code {
   text-transform: uppercase;
   letter-spacing: 0.2em;
   font-weight: 600;
+}
+
+/* L'exemple (« ex. K7RQ2 ») s'écrit normalement : seul le code tapé passe en capitales. */
+#code::placeholder {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
 }
 
 .resume {
@@ -633,9 +713,27 @@ textarea {
 }
 
 .lobby__main {
-  padding: 24px;
+  padding: var(--sp-5);
   display: grid;
-  gap: 24px;
+  gap: var(--sp-5);
+}
+
+.lobby__side {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+
+.lobby__prefs {
+  padding: 20px var(--sp-5) var(--sp-5);
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.lobby h3 {
+  font-family: var(--font-display);
+  font-size: var(--fs-3);
+  font-weight: 600;
 }
 
 .lobby h1 {
@@ -691,7 +789,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-m);
   background: var(--panel-soft);
 }
@@ -700,6 +799,70 @@ textarea {
   color: var(--muted);
   background: transparent;
   border: 1px dashed var(--line);
+}
+
+/* Le nom et ses étiquettes (hôte, vous, ordinateur) : elles passent sous le nom s'il est long. */
+.seat__who {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.seat__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.seat__who .tag {
+  white-space: nowrap;
+}
+
+/* Le jeton de la place : l'initiale du joueur, la tête de robot, ou des pointillés. */
+.seat__mark {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.seat__tile {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  font-size: 22px;
+}
+
+.seat__tile--bot,
+.seat__tile--empty {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+
+.seat__tile--bot {
+  background: var(--enamel);
+  box-shadow: inset 0 0 0 2px var(--enamel), inset 0 0 0 3px rgb(245 247 250 / 0.6);
+}
+
+.seat__tile--bot .bot-mark {
+  width: 20px;
+  height: 20px;
+  color: var(--chalk);
+}
+
+.seat__tile--empty {
+  border: 2px dashed var(--line);
+}
+
+/* Le point « en ligne » au coin du jeton. */
+.seat__mark .dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  box-shadow: 0 0 0 2px var(--panel-soft);
 }
 
 .tag {
@@ -744,6 +907,7 @@ textarea {
 }
 
 .lobby__remove {
+  flex: none;
   margin-left: auto;
   min-height: 34px;
   padding: 4px 10px;
@@ -1802,7 +1966,7 @@ textarea {
 }
 
 .end {
-  padding: 24px;
+  padding: var(--sp-5) var(--sp-5) 0;
   display: grid;
   gap: 18px;
   overflow-wrap: anywhere;
@@ -1817,10 +1981,24 @@ textarea {
   outline-offset: 4px;
 }
 
+/* Le résultat sur un bandeau d'émail à filet de craie ; une étoile d'ocre quand il y a un
+   gagnant (dessinée : le titre est le nom lu de la boîte). */
 .end h2 {
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--enamel);
+  color: var(--chalk);
+  box-shadow: inset 0 0 0 3px var(--enamel), inset 0 0 0 4px rgb(245 247 250 / 0.6);
   font-family: var(--font-display);
-  font-size: 34px;
+  font-size: clamp(26px, 7vw, 34px);
   font-weight: 700;
+  text-wrap: balance;
+}
+
+.end--won h2::before {
+  content: '★' / '';
+  margin-inline-end: 0.3em;
+  color: var(--ocre);
 }
 
 .end__reason {
@@ -1832,15 +2010,15 @@ textarea {
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .ranking li {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  gap: 2px 12px;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 2px var(--sp-3);
   align-items: center;
-  padding: 10px 12px;
+  padding: 10px var(--sp-3);
   border-radius: var(--r-m);
   background: var(--panel-soft);
 }
@@ -1849,10 +2027,27 @@ textarea {
   background: color-mix(in srgb, var(--ocre) 22%, var(--panel));
 }
 
+/* La place, gravée sur un jeton de buis. */
 .ranking__pos {
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 5px;
+  background: linear-gradient(170deg, var(--buis-light), var(--buis) 70%);
+  box-shadow: inset 0 -3px 0 var(--buis-edge), 0 1px 1px rgb(0 0 0 / 0.25);
+  color: var(--buis-ink);
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: var(--fs-4);
   font-weight: 700;
+  line-height: 1;
+}
+
+/* Hors classement (abandon) : un simple tiret, sans jeton. */
+.ranking li.is-out .ranking__pos {
+  background: none;
+  box-shadow: none;
   color: var(--muted);
 }
 
@@ -1895,16 +2090,86 @@ textarea {
 
 .highlights ul {
   margin: 0;
-  padding-left: 20px;
+  padding: 0;
+  list-style: none;
   display: grid;
-  gap: 4px;
-  font-size: 15px;
+  gap: 6px;
+  font-size: var(--fs-2);
+}
+
+/* Le mot du meilleur coup, en petits jetons. */
+.mini-word {
+  display: inline-flex;
+  gap: 2px;
+  vertical-align: -0.3em;
+}
+
+.mini-word .tile {
+  width: 1.4em;
+  height: 1.4em;
+  font-size: 1.05em;
+  border-radius: 3px;
+  box-shadow: inset 0 -2px 0 var(--buis-edge);
+}
+
+/* Bas de la boîte, toujours visible : « Revanche » sur toute la largeur, puis les autres
+   boutons, discrets. */
+.end__footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 10px;
+  margin-inline: calc(-1 * var(--sp-5));
+  padding: var(--sp-3) var(--sp-5);
+  background: var(--panel);
+  box-shadow: 0 -8px 12px -8px rgb(0 0 0 / 0.15);
 }
 
 .end__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
+}
+
+/* Téléphone : la boîte prend presque toute la largeur, et le bas reste court (les trois
+   boutons discrets sur une ligne, libellés sur deux lignes au besoin) pour laisser voir le
+   classement. */
+@media (max-width: 480px) {
+  .dialog--end {
+    width: calc(100% - 16px);
+    max-width: calc(100% - 16px);
+  }
+
+  .end {
+    padding: var(--sp-4) var(--sp-4) 0;
+    gap: var(--sp-3);
+  }
+
+  .end__footer {
+    gap: var(--sp-2);
+    margin-inline: calc(-1 * var(--sp-4));
+    padding: 10px var(--sp-4);
+  }
+
+  .end__footer .hint {
+    font-size: var(--fs-1);
+  }
+
+  .end__actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+  }
+
+  .end__actions .btn {
+    min-width: 0;
+    padding-inline: var(--sp-1);
+    font-size: var(--fs-1);
+    line-height: 1.2;
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 .end .series {
@@ -1915,7 +2180,6 @@ textarea {
 .rematch {
   display: grid;
   gap: 6px;
-  justify-items: start;
 }
 
 /* Boîtes de dialogue */
@@ -2362,6 +2626,21 @@ kbd {
     padding: 18px;
   }
 
+  .lobby__prefs {
+    padding: 18px;
+  }
+
+  /* « Lancer la partie » reste au bas de l'écran tant que la carte du salon est à l'écran. */
+  .lobby__start:has(.btn--primary) {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-inline: -18px;
+    padding: 10px 18px calc(10px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    box-shadow: 0 -6px 12px rgb(0 0 0 / 0.08);
+  }
+
   .code-tiles .tile {
     width: 44px;
     height: 48px;
@@ -2395,6 +2674,19 @@ kbd {
 
   .toast {
     animation-name: toast-down;
+  }
+}
+
+/* Les cinq jetons du code du salon tiennent sur une ligne, même à 320 px. */
+@media (max-width: 400px) {
+  .code-tiles {
+    gap: 6px;
+  }
+
+  .code-tiles .tile {
+    width: 40px;
+    height: 44px;
+    font-size: var(--fs-5);
   }
 }
 
