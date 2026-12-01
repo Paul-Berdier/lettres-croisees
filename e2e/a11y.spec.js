@@ -528,6 +528,90 @@ test('rendu par régions : toucher une lettre du chevalet ne remplace que le che
   expect(result.median).toBeLessThan(20);
 });
 
+test('curseur posé : les lettres du chevalet ne sont pas des boutons à bascule, et s’écrivent au curseur', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const me = await currentPage([host.page, guest.page]);
+  const tiles = me.locator('.tile--rack');
+  await expect(tiles.first()).toHaveAttribute('aria-pressed', 'false');
+
+  await cell(me, 7, 6).click();
+  await expect(cell(me, 7, 6)).toHaveClass(/cell--cursor/);
+  // Toucher une lettre l'écrit : ni « choisie » ni « pas choisie », la consigne la décrit.
+  const pressed = await tiles.evaluateAll((list) => list.filter((t) => t.hasAttribute('aria-pressed')).length);
+  expect(pressed).toBe(0);
+  await expect(tiles.first()).toHaveAttribute('aria-describedby', 'dock-hint');
+  await expect(me.locator('#dock-hint')).toHaveClass(/dock__preview/);
+
+  // Une lettre ordinaire (un joker ouvrirait le choix de sa lettre).
+  const letter = me.locator('.tile--rack:not(.tile--blank)').first();
+  const label = await letter.getAttribute('aria-label');
+  await letter.click();
+  await expect(cell(me, 7, 6).locator('.tile--pending .tile__l')).toHaveText(label.slice(0, 1));
+  await expect(cell(me, 7, 7)).toHaveClass(/cell--cursor/);
+});
+
+test('échange : le plateau s’efface, et le focus perdu va à « Annuler », pas au plateau', async ({ openRoom }, testInfo) => {
+  test.skip(!isDesktop(testInfo), 'Échanger est dans « Plus… » sur téléphone');
+  const { host, guest } = await openRoom();
+  const me = await currentPage([host.page, guest.page]);
+  const filter = () => me.locator('#board').evaluate((board) => getComputedStyle(board).filter);
+
+  for (const scheme of ['light', 'dark']) {
+    await me.emulateMedia({ colorScheme: scheme });
+    expect(await filter(), `plateau normal (${scheme})`).toBe('none');
+    await me.locator('[data-action="exchange"]').click();
+    const confirm = me.locator('[data-action="exchange-confirm"]');
+    await expect(confirm).toBeVisible();
+    expect(await filter(), `plateau effacé en échange (${scheme})`).not.toBe('none');
+    await me.locator('[data-action="exchange-cancel"]').click();
+    await expect(confirm).toHaveCount(0);
+    expect(await filter(), `plateau revenu après Annuler (${scheme})`).toBe('none');
+  }
+
+  // Une lettre choisie, le focus sur « Échanger 1 lettre », puis la lettre reprise sans
+  // déplacer le focus : le bouton se grise et le focus passe à « Annuler ».
+  await me.locator('[data-action="exchange"]').click();
+  const tile = me.locator('.tile--rack').first();
+  await tile.click();
+  const confirm = me.locator('[data-action="exchange-confirm"]');
+  await expect(confirm).toBeEnabled();
+  await confirm.focus();
+  await tile.evaluate((el) => el.click());
+  await expect(confirm).toBeDisabled();
+  await expect(me.locator('[data-action="exchange-cancel"]')).toBeFocused();
+  expect(await activeKey(me)).not.toBe('#board');
+
+  // L'échange fait, le plateau revient.
+  await tile.click();
+  await me.locator('[data-action="exchange-confirm"]').click();
+  await expect(me.locator('.toast--success')).toContainText('1 lettre échangée.');
+  expect(await filter()).toBe('none');
+});
+
+test('joker : une étoile sur le chevalet, nommée « Joker », sans texte', async ({ openRoom }) => {
+  const { host } = await openRoom();
+  const page = host.page;
+  await captureSocket(page);
+  // Un seul joker sur le chevalet : la première lettre.
+  await page.evaluate(() => {
+    const view = structuredClone(window.__lastState);
+    view.game.rack = view.game.rack.map((tile, i) => ({ ...tile, letter: i === 0 ? '?' : tile.letter === '?' ? 'E' : tile.letter }));
+    for (const listener of window.__socket.listeners('state')) listener(view);
+  });
+  const joker = page.locator('.tile--rack').filter({ has: page.locator('.tile__joker') });
+  await expect(joker).toHaveCount(1);
+  await expect(joker).toHaveAccessibleName('Joker');
+  await expect(joker).toHaveAttribute('aria-label', 'Joker');
+  expect(await joker.evaluate((el) => el.textContent)).toBe('');
+  // L'étoile est dessinée (texte de remplacement vide) : rien n'est lu en plus du nom.
+  expect(await joker.locator('.tile__joker').evaluate((el) => getComputedStyle(el, '::before').content)).toContain('✱');
+  // Onglet « Lettres » : « ×2 » aligné sur les autres, « joker » lu.
+  await page.locator('#tab-unseen').click();
+  const item = page.locator('.unseen__item').filter({ has: page.locator('.tile__joker') });
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText(/^joker ×\d+$/);
+});
+
 // Rapport de contraste WCAG entre deux couleurs « rgb(r, g, b) ».
 function contrast(a, b) {
   const luminance = (color) => {

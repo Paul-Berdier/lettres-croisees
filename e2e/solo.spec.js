@@ -57,7 +57,8 @@ for (const [level, label] of LEVELS) {
       await expect(page.locator('.turn--mine')).toBeVisible({ timeout: 8_000 });
       const before = await entries.count();
       await playAnyMove(page);
-      await expect(page.locator('.turn')).toContainText(`Au tour d’${botName}`);
+      // Changement voulu : la ligne du tour dit que l'ordinateur cherche (« Au tour d'… » avant).
+      await expect(page.locator('.turn')).toContainText(`${botName} cherche un mot`);
       // Sa réponse : une ligne de plus dans « Coups », à son nom, puis la main revient.
       await expect(entries).toHaveCount(before + 2, { timeout: 8_000 });
       await expect(entries.first()).toContainText(botName);

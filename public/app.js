@@ -773,12 +773,17 @@ function focusQuietly(el) {
   }
 }
 
-/** L'élément focalisé a disparu : le plateau, sinon la première action, sinon le titre. */
+/**
+ * L'élément focalisé a disparu : le plateau, sinon la première action, sinon une lettre du
+ * chevalet, sinon le titre. En échange, le plateau ne sert à rien : « Annuler » d'abord.
+ */
 function focusFallback() {
   const app = $('#app');
+  const board = state.exchange ? null : app.querySelector('#board');
   const target =
-    app.querySelector('#board') ??
+    board ??
     [...app.querySelectorAll('.actions .btn')].find((btn) => !btn.disabled) ??
+    app.querySelector('.tile--rack') ??
     app.querySelector('h1[tabindex="-1"], h2[tabindex="-1"]');
   focusQuietly(target);
 }
@@ -1337,10 +1342,17 @@ function playerSummary(room, g, p) {
     .join(', ');
 }
 
+/** Nom affiché de l'ordinateur, là où la place manque : « Ordi · facile » (le nom entier est lu). */
+const botShort = (name) => String(name).replace(/^Ordinateur \((.+)\)$/, 'Ordi · $1');
+
+/** Marque de l'ordinateur : une tête de robot dessinée, de la couleur du texte (currentColor). */
+const botMark = () =>
+  '<svg class="bot-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M8 .4a1.2 1.2 0 1 1 0 2.4A1.2 1.2 0 0 1 8 .4ZM7.4 2.8h1.2v1.7H7.4ZM4 4.5h8a2 2 0 0 1 2 2V12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2Zm1.5 2.7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm5 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6ZM5.5 11h5v1.2h-5ZM.6 7.6H2V11H.6Zm13.4 0h1.4V11H14Z"/></svg>';
+
 /**
- * Scores sur téléphone, en une ligne : « Bob 14 », le joueur qui a la main souligné. À trois
- * ou quatre joueurs, chaque pastille passe sur deux lignes (nom, puis points), et la sienne dit
- * « vous » à la place du nom (voir style.css).
+ * Scores sur téléphone et tablette, en une ligne : « Bob 14 », le joueur qui a la main
+ * souligné, sa propre pastille marquée « vous » à la place du nom. À trois ou quatre joueurs,
+ * chaque pastille passe sur deux lignes (nom, puis points) : voir style.css.
  */
 function chipsView(room, g) {
   const current = g.status === 'playing' ? g.currentPlayerId : null;
@@ -1348,14 +1360,15 @@ function chipsView(room, g) {
     .map((p) => {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const you = p.id === room.you;
+      const bot = isBot(room, p.id);
       const classes = ['chip', p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : '', you ? 'is-you' : ''].join(' ');
-      // L'ordinateur : une pastille carrée à la place du point « en ligne ».
-      const dot = isBot(room, p.id) ? 'dot dot--bot' : `dot ${online ? 'dot--on' : ''}`;
-      return `<li class="${classes}"><span class="${dot}" aria-hidden="true"></span><span class="chip__name" aria-hidden="true">${esc(
-        p.name,
-      )}</span><span class="chip__pts" aria-hidden="true">${p.score}</span>${
-        you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''
-      }<span class="sr-only">${esc(p.name)}${you ? ' (vous)' : ''} : ${esc(playerSummary(room, g, p))}</span></li>`;
+      // L'ordinateur : sa tête de robot à la place du point « en ligne ».
+      const mark = bot ? botMark() : `<span class="dot ${online ? 'dot--on' : ''}" aria-hidden="true"></span>`;
+      return `<li class="${classes}" data-player-id="${esc(p.id)}">${mark}<span class="chip__name" aria-hidden="true">${esc(
+        bot ? botShort(p.name) : p.name,
+      )}</span>${you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''}<span class="chip__pts" aria-hidden="true">${
+        p.score
+      }</span><span class="sr-only">${esc(p.name)}${you ? ' (vous)' : ''} : ${esc(playerSummary(room, g, p))}</span></li>`;
     })
     .join('');
   return `<div class="topbar__chips"><h2 class="sr-only">Scores</h2><ol class="chips chips--${g.players.length}">${items}</ol><span class="chips__bag"><span>Sac</span> <span>${
@@ -1429,7 +1442,11 @@ function previewView(g, canAct) {
   if (!canAct) return '';
   if (state.exchange) {
     const n = state.exchange.size;
-    return `<p class="preview">${n ? `${n} ${plural(n, 'lettre choisie', 'lettres choisies')}.` : 'Touchez les lettres à remettre dans le sac.'}</p>`;
+    return `<p class="preview">${
+      n
+        ? `Échange : ${n} ${plural(n, 'lettre choisie', 'lettres choisies')}.`
+        : `Échange : ${coarsePointer() ? 'touchez' : 'cliquez sur'} les lettres à remettre dans le sac.`
+    }</p>`;
   }
   const verb = coarsePointer() ? 'Touchez' : 'Cliquez sur';
   if (state.selectedTileId && !state.pending.length) {
@@ -1437,11 +1454,17 @@ function previewView(g, canAct) {
     const what = tile?.letter === '?' ? 'le joker' : `le ${tile?.letter ?? ''}`;
     return `<p class="preview">${verb} une case pour poser ${esc(what)}.</p>`;
   }
+  // Un toucher sur la case : vers la droite ; un deuxième : vers le bas ; un troisième : plus
+  // de curseur (voir onClick).
   if (state.cursor && state.pending.length === 0) {
-    const other = state.cursor.horizontal ? 'vers le bas' : 'vers la droite';
+    if (state.cursor.horizontal) {
+      return coarsePointer()
+        ? '<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire vers le bas.</p>'
+        : '<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Pour écrire vers le bas, appuyez sur Espace ou cliquez encore sur la case.</p>';
+    }
     return coarsePointer()
-      ? `<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire ${other}.</p>`
-      : `<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Pour écrire ${other}, appuyez sur Espace ou cliquez encore sur la case.</p>`;
+      ? '<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour enlever le curseur.</p>'
+      : '<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Espace écrit vers la droite ; cliquez encore sur la case pour enlever le curseur.</p>';
   }
   if (state.pending.length === 0) {
     let hint = 'Vous pouvez préparer votre coup en attendant votre tour.';
@@ -1508,10 +1531,11 @@ function dockView(room, g, mine, canAct) {
       if (pendingIds.has(t.id)) return `<span class="rack__slot" aria-hidden="true"></span>`;
       const selected = state.exchange ? state.exchange.has(t.id) : state.selectedTileId === t.id;
       const label = t.letter === '?' ? 'Joker' : `${t.letter}, ${letterValue(t.letter)} ${plural(letterValue(t.letter), 'point', 'points')}`;
+      const role = atCursor ? 'aria-describedby="dock-hint"' : `aria-pressed="${selected}"`;
       return tileHtml(t.letter, {
         tag: 'button',
         classes: 'tile--rack',
-        attrs: `type="button" data-tile-id="${esc(t.id)}" data-drag="rack" aria-pressed="${selected}" aria-label="${esc(label)}"`,
+        attrs: `type="button" data-tile-id="${esc(t.id)}" data-drag="rack" ${role} aria-label="${esc(label)}"`,
       });
     })
     .join('');
@@ -1521,7 +1545,9 @@ function dockView(room, g, mine, canAct) {
   // absent y tient, et rien ne bouge au-dessus du chevalet pendant qu'on joue.
   let turn = '<div class="turn" hidden></div>';
   if (g.status === 'playing') {
-    const who = myTurn ? 'À vous de jouer' : `Au tour ${esc(ofName(current?.name))}`;
+    let who = `Au tour ${esc(ofName(current?.name))}`;
+    if (myTurn) who = 'À vous de jouer';
+    else if (current && isBot(room, current.id)) who = `${esc(current.name)} cherche un mot…`;
     turn = `<div class="turn ${myTurn ? 'turn--mine' : ''}"><span class="turn__who">${who}</span><span class="timer" id="turn-timer"></span>${skipButton(
       room,
       g,
@@ -1559,7 +1585,7 @@ function dockView(room, g, mine, canAct) {
     '<h2 class="sr-only">Votre chevalet</h2>',
     turn,
     `<div class="rack" id="rack" role="group" aria-label="Votre chevalet">${rack}</div>`,
-    `<div class="dock__preview">${previewView(g, canAct)}</div>`,
+    `<div class="dock__preview" id="dock-hint">${previewView(g, canAct)}</div>`,
     `<div class="actions">${actions}</div>`,
   ];
 }
@@ -1593,12 +1619,16 @@ function scoresView(room, g) {
       const summary = playerSummary(room, g, p);
       const bot = isBot(room, p.id);
       const dot = bot
-        ? '<span class="dot dot--bot" title="Ordinateur" aria-hidden="true"></span>'
+        ? botMark()
         : `<span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>`;
-      return `<li class="${classes}">
+      // L'ordinateur s'affiche en court (« Ordi · facile »), mais son nom entier est lu.
+      const name = bot ? `<span aria-hidden="true">${esc(botShort(p.name))}</span><span class="sr-only">${esc(p.name)}</span>` : esc(p.name);
+      // Lettres sur le chevalet : une réglette de petits jetons, un par lettre.
+      const pips = `<span class="pips" aria-hidden="true">${'<i></i>'.repeat(Math.max(0, p.rackCount))}</span>`;
+      return `<li class="${classes}" data-player-id="${esc(p.id)}">
         ${dot}
-        <span class="carnet__name">${esc(p.name)}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
-        <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : `${p.rackCount} l.`}</span>
+        <span class="carnet__name">${name}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
+        <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : pips}</span>
         <span class="carnet__pts" aria-hidden="true">${p.score}</span>
         <span class="sr-only">${esc(summary)}</span>
       </li>`;
@@ -2119,10 +2149,12 @@ function toggleSound() {
   render();
 }
 
-const soundLabel = () => (soundOn() ? 'Son activé' : 'Son coupé');
-
-function soundButton() {
-  return `<button type="button" class="btn" data-action="sound">${soundLabel()}</button>`;
+/**
+ * Interrupteur du son : un nom fixe (« Son des alertes ») et son état (aria-pressed), lu et
+ * dessiné. `attr` : data-action (salon) ou data-menu (menu « ⋯ »).
+ */
+function soundButton(attr = 'data-action') {
+  return `<button type="button" class="btn btn--toggle" ${attr}="sound" aria-pressed="${soundOn()}"><span>Son des alertes</span><span class="switch" aria-hidden="true"></span></button>`;
 }
 
 /** Notifications système : service worker et page sûre (https, ou le poste local). */
@@ -2520,6 +2552,7 @@ function showRules() {
       <h3>Commandes</h3>
       <ul>
         <li>Glissez une lettre sur une case, ou touchez une lettre puis une case. Touchez une lettre posée pour la reprendre.</li>
+        <li>Touchez une case pour y écrire, une deuxième fois pour écrire vers le bas, une troisième fois pour enlever le curseur.</li>
         <li class="kbd-hint">${KEYBOARD_HINT} <kbd>Espace</kbd> change de sens, <kbd>Retour arrière</kbd> efface, <kbd>Entrée</kbd> joue, <kbd>Échap</kbd> reprend tout.</li>
       </ul>
     </div>
@@ -2559,7 +2592,7 @@ function showGameMenu() {
       <div class="menu__list">
         <button class="btn" value="chat">${esc(chatLabel)}</button>
         <button type="button" class="btn" data-menu="copy">Copier le lien du salon</button>
-        <button type="button" class="btn" data-menu="sound">${soundLabel()}</button>
+        ${soundButton('data-menu')}
         ${notify}
         <button class="btn" value="rules">Règles du jeu</button>
         ${
@@ -2587,7 +2620,7 @@ function showGameMenu() {
       copyLink(link);
     } else if (what === 'sound') {
       toggleSound();
-      button.textContent = soundLabel();
+      button.setAttribute('aria-pressed', String(soundOn()));
     } else if (what === 'notify') {
       const permission = await requestTurnNotifications();
       if (permission && permission !== 'default' && button.isConnected) {
@@ -2926,6 +2959,15 @@ function onClick(event) {
       return;
     }
     const same = state.cursor && state.cursor.row === row && state.cursor.col === col;
+    // Troisième toucher sur la même case (après « vers la droite » puis « vers le bas ») : le
+    // curseur s'en va. Le plateau garde le focus.
+    if (same && !state.cursor.horizontal && state.typed.length === 0) {
+      state.cursor = null;
+      state.typed = [];
+      render();
+      focusQuietly($('#board'));
+      return;
+    }
     state.cursor = { row, col, horizontal: same ? !state.cursor.horizontal : (state.cursor?.horizontal ?? true) };
     state.typed = [];
     render();
