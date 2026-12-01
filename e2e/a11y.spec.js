@@ -563,7 +563,8 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       };
       for (const name of [
         'focus', 'paper', 'panel', 'panel-soft', 'ocre', 'cadre', 'enamel', 'buis', 'blank-ink', 'toast-success',
-        'toast-danger', 'success', 'tab-line', 'cursor-dark', 'chalk',
+        'toast-danger', 'success', 'tab-line', 'cursor-dark', 'chalk', 'field-line', 'enamel-cell', 'enamel-deep',
+        'garance',
       ]) {
         result[name] = token(`var(--${name})`);
       }
@@ -582,7 +583,9 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'joker posé ce tour': [colors['blank-ink'], colors.pending],
       'notification réussie': [colors.white, colors['toast-success']],
       'notification d’erreur': [colors.white, colors['toast-danger']],
+      'notification de coup': [colors.chalk, colors.enamel],
       '7 lettres dans les coups': [colors.success, colors.panel],
+      'total de l’aperçu': [colors.white, colors['toast-success']],
     };
     const indicators = {
       'focus sur la page': [colors.focus, colors.paper],
@@ -591,8 +594,14 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'focus du plateau': [colors.ocre, colors.cadre],
       'focus du chevalet': [colors.ocre, colors.wood],
       'lettre posée ce tour': [colors.enamel, colors.pending],
-      'point du dernier coup': [colors.enamel, colors.buis],
+      // La pastille du dernier coup passe de l'émail à la garance (changement voulu).
+      'point du dernier coup': [colors.garance, colors.buis],
+      'anneau ocre sur case vide': [colors.ocre, colors['enamel-cell']],
+      'anneau ocre sur le fond du plateau': [colors.ocre, colors['enamel-deep']],
       'onglet choisi': [colors['tab-line'], colors.panel],
+      'bord des champs sur carte': [colors['field-line'], colors.panel],
+      'bord des champs sur fond doux': [colors['field-line'], colors['panel-soft']],
+      'bord des champs sur fond de page': [colors['field-line'], colors.paper],
     };
     for (const [name, [fg, bg]] of Object.entries(text)) {
       expect(contrast(fg, bg), `${name} (${scheme})`).toBeGreaterThanOrEqual(4.5);

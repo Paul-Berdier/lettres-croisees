@@ -38,6 +38,30 @@
   --tab-line: var(--enamel);
   /* Curseur du plateau : anneau sombre puis clair, visible sur toutes les cases. */
   --cursor-dark: #0b1220;
+  /* Bord des champs de saisie : 3:1 sur les cartes, les fonds doux et le fond de page. */
+  --field-line: #7d8899;
+  /* Cases bonus : la couleur d'accent fondue dans l'émail (88 % accent, 12 % --enamel-cell),
+     écrite en hexadécimal : Chromium rend un color-mix() en color(srgb …), que la mesure des
+     contrastes (e2e/a11y.spec.js) ne lit pas. */
+  --prem-ld: #5991cb;
+  --prem-lt: #2e745c;
+  --prem-md: #bf9035;
+  --prem-mt: #a23d38;
+
+  /* Échelles de taille et d'espacement, pour les règles nouvelles ou réécrites. */
+  --fs-1: 13px;
+  --fs-2: 15px;
+  --fs-3: 17px;
+  --fs-4: 20px;
+  --fs-5: 24px;
+  --fs-6: 30px;
+  --fs-7: 38px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
 
   --font-ui: 'Barlow', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Barlow Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
@@ -63,8 +87,21 @@
     --success: #5fb68c;
     --focus: #d39a2b;
     --tab-line: #5f9bd5;
+    --field-line: #6b7891;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
     color-scheme: dark;
+  }
+
+  /* Champs en creux : le fond de page, plus sombre que la carte qui les porte. */
+  :root:not([data-theme='light']) .field input,
+  :root:not([data-theme='light']) .field select,
+  :root:not([data-theme='light']) .chat__form input,
+  :root:not([data-theme='light']) .dico__form input {
+    background: var(--paper);
+  }
+
+  :root:not([data-theme='light']) .board-frame {
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.45);
   }
 }
 
@@ -211,7 +248,7 @@ textarea {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
   background: var(--panel);
 }
@@ -807,23 +844,26 @@ textarea {
 
 /* ---------- Partie ---------- */
 
+/* Grand écran : le plateau occupe toute la hauteur à gauche ; à droite, les scores, le bandeau
+   du joueur puis les onglets. Sous 900 px, tout passe sur une colonne (voir plus bas). */
 .game {
   width: min(100%, 1280px);
   margin: 0 auto;
-  padding: 0 16px 24px;
+  padding: 0 var(--sp-4) var(--sp-2);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-rows: auto auto minmax(220px, 1fr);
   grid-template-areas:
     'board scores'
-    'board tabs'
-    'dock tabs';
+    'board dock'
+    'board tabs';
   gap: 14px 20px;
   align-items: start;
 }
 
 .game__board {
   grid-area: board;
+  align-self: start;
 }
 
 .game__dock {
@@ -834,10 +874,11 @@ textarea {
   grid-area: scores;
 }
 
+/* Le panneau des onglets défile lui-même (data-scroll) : la colonne garde sa hauteur. */
 .game__tabs {
   grid-area: tabs;
   align-self: stretch;
-  min-height: 320px;
+  min-height: 0;
 }
 
 /* Bas de la page : « Abandonner » ou « Quitter le salon », sur téléphone seulement. */
@@ -847,18 +888,28 @@ textarea {
 
 /* Plateau */
 
-/* Sur grand écran, le plateau laisse la place à la barre du haut et au bandeau du joueur :
-   « Jouer » reste visible sans défiler (1280 × 800, 1024 × 700). */
+/* Sur grand écran, le plateau prend toute la hauteur sous la barre du haut (62 px) et garde
+   8 px en bas : 730 px en 1280 × 800, soit des cases de 44 px. Le bandeau du joueur est dans
+   la colonne de droite : « Jouer » reste visible sans défiler (1280 × 800, 1024 × 700). */
+/* Le cadre vert de la plaque, vissé aux quatre coins (au-delà de 640 px). */
 .board-frame {
-  width: min(100%, calc(100dvh - 340px));
+  --rivet: radial-gradient(circle, #dfe4ea 0 2px, #8b97a8 2.5px 3px, transparent 3.5px);
+  width: min(100%, calc(100dvh - 70px));
   min-width: min(100%, 380px);
   margin: 0 auto;
-  padding: 6px;
-  border-radius: 18px;
-  background: var(--cadre);
+  padding: 10px;
+  border-radius: 16px;
+  background:
+    var(--rivet) left 4px top 4px / 10px 10px no-repeat,
+    var(--rivet) right 4px top 4px / 10px 10px no-repeat,
+    var(--rivet) left 4px bottom 4px / 10px 10px no-repeat,
+    var(--rivet) right 4px bottom 4px / 10px 10px no-repeat,
+    var(--cadre);
+  box-shadow: 0 10px 24px rgb(20 30 50 / 0.16);
   touch-action: manipulation;
 }
 
+/* L'émail : un reflet léger, visible seulement entre les cases et sur le pourtour. */
 .board {
   container-type: inline-size;
   display: grid;
@@ -866,7 +917,7 @@ textarea {
   gap: 2px;
   padding: 9px;
   border-radius: 13px;
-  background: var(--enamel-deep);
+  background: linear-gradient(160deg, rgb(245 247 250 / 0.06), transparent 45%), var(--enamel-deep);
   box-shadow: inset 0 0 0 4px var(--enamel-deep), inset 0 0 0 6px var(--chalk);
   user-select: none;
   -webkit-user-select: none;
@@ -898,17 +949,25 @@ textarea {
   cursor: pointer;
 }
 
+/* Cases bonus : de l'émail coloré, à plat dans la plaque. Celles qui multiplient le mot portent
+   un filet de craie : « encadré » veut dire « mot », sans compter sur la couleur. */
 .cell--LD {
-  background: var(--ciel);
+  background: var(--prem-ld);
 }
 .cell--LT {
-  background: var(--vert);
+  background: var(--prem-lt);
 }
 .cell--MD {
-  background: var(--ocre);
+  background: var(--prem-md);
+  box-shadow:
+    inset 0 0 0 calc(100cqw / 15 * 0.07) var(--prem-md),
+    inset 0 0 0 calc(100cqw / 15 * 0.07 + 1.5px) var(--chalk);
 }
 .cell--MT {
-  background: var(--garance);
+  background: var(--prem-mt);
+  box-shadow:
+    inset 0 0 0 calc(100cqw / 15 * 0.07) var(--prem-mt),
+    inset 0 0 0 calc(100cqw / 15 * 0.07 + 1.5px) var(--chalk);
 }
 
 .cell__label {
@@ -953,20 +1012,15 @@ textarea {
   }
 }
 
-/* Les cases qui multiplient le mot sont encadrées : on les distingue sans la couleur. */
-.cell--MD,
-.cell--MT {
-  box-shadow: inset 0 0 0 calc(100cqw / 15 * 0.09) rgb(0 0 0 / 0.35);
-}
-
 .cell__star {
   font-size: calc(100cqw / 15 * 0.62);
   line-height: 1;
   color: #2a1d05;
 }
 
-/* Curseur : deux anneaux, un voile clair sur la case et une flèche assez grande pour se lire
-   sur une case de 22 px. */
+/* Curseur : deux anneaux, un voile clair sur la case et un chevron au centre, qui dit le sens
+   d'écriture. Le chevron de craie est posé sur le même chevron, plus grand, en sombre : il se
+   lit sur toutes les cases, même de 18 px (au moins 9 px de haut). Le curseur ne bouge jamais. */
 .cell--cursor {
   background-image: linear-gradient(rgb(245 247 250 / 0.32), rgb(245 247 250 / 0.32));
   box-shadow:
@@ -974,35 +1028,47 @@ textarea {
     inset 0 0 0 4px var(--chalk);
 }
 
+/* Les deux chevrons partagent un polygone centré dans sa boîte : le sombre déborde d'autant de
+   chaque côté du clair. */
+.cell--cursor::before,
 .cell--cursor::after {
   content: '';
   position: absolute;
-  inset: auto;
-  border: calc(100cqw / 15 * 0.22) solid transparent;
+  inset: 0;
+  margin: auto;
+  clip-path: polygon(35% 0, 85% 50%, 35% 100%, 15% 80%, 45% 50%, 15% 20%);
   pointer-events: none;
 }
 
-.cell--cursor.cursor-h::after {
-  right: 1px;
-  top: 50%;
-  translate: 0 -50%;
-  border-right-width: 0;
-  border-left-color: var(--chalk);
+/* Sous le curseur, le code de la case s'efface : le chevron reste lisible sur 18 px. */
+.cell--cursor > .cell__label,
+.cell--cursor > .cell__star {
+  opacity: 0.3;
 }
 
+.cell--cursor::before {
+  width: 52%;
+  height: 52%;
+  background: var(--cursor-dark);
+}
+
+.cell--cursor::after {
+  width: 44%;
+  height: 44%;
+  background: var(--chalk);
+}
+
+.cell--cursor.cursor-v::before,
 .cell--cursor.cursor-v::after {
-  bottom: 1px;
-  left: 50%;
-  translate: -50% 0;
-  border-bottom-width: 0;
-  border-top-color: var(--chalk);
+  rotate: 90deg;
 }
 
-/* Case visée pendant un glisser : bien visible entre le doigt et la lettre soulevée. */
+/* Case visée pendant un glisser : bien visible entre le doigt et la lettre soulevée, au-dessus
+   des lettres posées (1), de celles du tour (2) et des éclairs des cases bonus (3). */
 .cell--drop {
   outline: 3px solid var(--ocre);
   outline-offset: 1px;
-  z-index: 2;
+  z-index: 4;
   filter: brightness(1.2);
 }
 
@@ -1036,12 +1102,20 @@ textarea {
   font-weight: 700;
 }
 
+/* Lettre posée : un jeton de buis en relief sur l'émail, son ombre déborde sur la case d'en
+   dessous. Ordre d'empilement dans le plateau : lettre posée 1, lettre du tour 2. Les décalages
+   fixes passent par `transform` : translate, scale et rotate restent libres pour les
+   animations. */
 .cell > .tile {
   position: absolute;
   inset: 0;
+  z-index: 1;
   border-radius: 3px;
   font-size: calc(100cqw / 15 * 0.62);
-  box-shadow: inset 0 calc(100cqw / 15 * -0.07) 0 var(--buis-edge);
+  box-shadow:
+    inset 0 calc(100cqw / 15 * -0.07) 0 var(--buis-edge),
+    0 1px 0 rgb(0 0 0 / 0.4),
+    0 2px 3px rgb(0 0 0 / 0.25);
 }
 
 .cell > .tile .tile__v {
@@ -1052,6 +1126,19 @@ textarea {
   color: var(--blank-ink);
 }
 
+/* Joker posé : sa lettre soulignée de garance, elle ne vaut rien. */
+.tile--blank .tile__l:not(.tile__joker) {
+  text-decoration: underline 0.06em var(--garance);
+  text-underline-offset: 0.1em;
+}
+
+/* Joker sur le chevalet : une étoile, sans lettre (son nom, « Joker », est sur le bouton). */
+.tile__joker::before {
+  content: '✱' / '';
+  color: var(--blank-ink);
+  font-size: 0.8em;
+}
+
 .tile--pending {
   background: linear-gradient(170deg, #fff2d6, #f0d9a8 70%);
   outline: 2px solid var(--enamel);
@@ -1060,15 +1147,27 @@ textarea {
   touch-action: none;
 }
 
+/* Lettre du tour : soulevée d'un pixel et cerclée d'ocre (« vous êtes en train de jouer »). */
+.cell > .tile--pending {
+  z-index: 2;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 calc(100cqw / 15 * -0.07) 0 var(--buis-edge),
+    0 0 0 2px var(--ocre),
+    0 3px 6px rgb(0 0 0 / 0.35);
+}
+
+/* Dernier coup : une pastille de garance, bordée de craie, dans le coin du jeton. */
 .tile--last::before {
   content: '';
   position: absolute;
-  left: 12%;
-  top: 12%;
-  width: 16%;
-  height: 16%;
+  left: 10%;
+  top: 10%;
+  width: 22%;
+  height: 22%;
   border-radius: 50%;
-  background: var(--enamel);
+  background: var(--garance);
+  box-shadow: 0 0 0 1px var(--chalk);
 }
 
 .tile--fresh {
@@ -1233,6 +1332,36 @@ textarea {
 /* « Plus… » (Échanger et Passer) : seulement sur un petit écran peu haut, voir plus bas. */
 .actions__more {
   display: none;
+}
+
+/* Grand écran : le bandeau occupe la colonne de droite (360 px). Les quatre actions se
+   partagent une ligne, « Jouer » a la sienne en dessous ; en échange, « Annuler » puis
+   « Échanger n lettres ». */
+@media (min-width: 901px) {
+  .dock {
+    width: 100%;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .actions__spacer {
+    display: none;
+  }
+
+  .actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 6px;
+    font-size: var(--fs-2);
+  }
+
+  .actions .btn--primary {
+    flex-basis: 100%;
+    min-width: 0;
+  }
 }
 
 .notice {
@@ -1818,26 +1947,24 @@ textarea {
   color: var(--chalk);
 }
 .sw--LD {
-  background: var(--ciel);
+  background: var(--prem-ld);
 }
 .legend .sw--LD {
   color: #0f2240;
 }
 .sw--LT {
-  background: var(--vert);
+  background: var(--prem-lt);
 }
 .sw--MD {
-  background: var(--ocre);
+  background: var(--prem-md);
+  box-shadow: inset 0 0 0 2px var(--prem-md), inset 0 0 0 3px var(--chalk);
 }
 .legend .sw--MD {
   color: #2a1d05;
 }
 .sw--MT {
-  background: var(--garance);
-}
-.sw--MD,
-.sw--MT {
-  box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.35);
+  background: var(--prem-mt);
+  box-shadow: inset 0 0 0 2px var(--prem-mt), inset 0 0 0 3px var(--chalk);
 }
 
 .unseen__intro {
@@ -1955,11 +2082,12 @@ kbd {
 /* ---------- Petits écrans ---------- */
 
 @media (max-width: 900px) {
+  /* Une colonne : les scores passent en une ligne dans la barre du haut (sans la plaque ni le
+     code du salon, qui sont dans le menu « ⋯ »), au-dessus du plateau. */
   .game {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-template-areas:
-      'scores'
       'board'
       'dock'
       'tabs';
@@ -1967,10 +2095,27 @@ kbd {
     gap: 10px;
   }
 
+  .topbar--game {
+    flex-wrap: nowrap;
+  }
+
+  .topbar--game .plaque,
+  .topbar--game .topbar__room,
+  .game__scores {
+    display: none;
+  }
+
+  .topbar__chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .board-frame {
     width: 100%;
     min-width: 0;
-    padding: 4px;
     border-radius: 14px;
   }
 
@@ -2029,21 +2174,54 @@ kbd {
   }
 }
 
-@media (max-width: 640px) {
-  .home {
-    padding-top: 28px;
+/* Tablette en hauteur : le bandeau du joueur reste collé au bas de l'écran, comme sur
+   téléphone, et le plateau prend la hauteur qui reste (--dock-h : hauteur du bandeau, mesurée
+   par le script ; 76 px : la barre du haut, 58 px, l'écart de 10 px et 8 px d'air). Le
+   bandeau garde la même hauteur d'un tour à l'autre. */
+@media (min-width: 641px) and (max-width: 900px) and (orientation: portrait) {
+  .board-frame {
+    width: min(100%, calc(100dvh - var(--dock-h, 240px) - 76px));
+    margin-inline: auto;
   }
 
+  .game__dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    margin-inline: -8px;
+    padding: var(--sp-2) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom));
+    background: var(--paper);
+    box-shadow: 0 -6px 16px rgb(0 0 0 / 0.12);
+  }
+
+  .dock__preview .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    min-height: 2.6em;
+    line-height: 1.3;
+  }
+
+  /* Les notifications de la partie se posent juste au-dessus du bandeau (voir téléphone). */
+  body:has(> #app .game__dock) > .toasts {
+    bottom: var(--toast-bottom, calc(var(--dock-h, 240px) + 6px));
+  }
+}
+
+@media (max-width: 640px) {
+  .home {
+    padding-top: var(--sp-5);
+  }
+
+  /* Une colonne : « Jouer maintenant » d'abord (ordre du document). */
   .home__choices {
     grid-template-columns: 1fr;
   }
 
-  .choice--solo {
-    grid-template-columns: 1fr;
-  }
-
   .home__form {
-    padding: 16px;
+    padding: var(--sp-4);
   }
 
   .lobby {
@@ -2101,13 +2279,18 @@ kbd {
    suivent plus bas ; en y descendant, le bandeau reprend sa place au-dessus d'eux. Le bandeau
    garde la même hauteur à chaque tour : rien ne bouge sous le doigt pendant qu'on joue. */
 @media (max-width: 640px) {
+  /* Cadre étroit, sans vis : chaque pixel va aux cases. */
+  .board-frame {
+    padding: 4px;
+    background: var(--cadre);
+  }
+
   .topbar--game {
     min-height: 48px;
     padding: 4px 8px;
     gap: 4px;
   }
 
-  .topbar--game .plaque,
   .topbar--game .topbar__wide,
   .topbar--game .topbar__spacer {
     display: none;
@@ -2120,14 +2303,6 @@ kbd {
   /* À trois ou quatre, les scores prennent toute la ligne : les règles restent dans « ⋯ ». */
   .topbar--game:has(.chips--3, .chips--4) [data-action='rules'] {
     display: none;
-  }
-
-  .topbar__chips {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
 
   .game {
@@ -2143,10 +2318,6 @@ kbd {
     grid-area: footer;
     display: flex;
     justify-content: center;
-  }
-
-  .game__scores {
-    display: none;
   }
 
   .game__dock {
@@ -2262,12 +2433,32 @@ kbd {
   }
 }
 
+/* Au doigt, les actions du bandeau font 44 px de haut (après les règles du téléphone). */
+@media (pointer: coarse) {
+  .actions .btn {
+    min-height: 44px;
+  }
+}
+
 /* Contraste élevé de Windows : les couleurs sont imposées, les ombres disparaissent. On
    redonne des bords aux cases, et le curseur, la sélection et le dernier coup passent par la
    couleur système de mise en évidence. */
 @media (forced-colors: active) {
+  .board-frame,
+  .board {
+    background-image: none;
+  }
+
   .cell {
     border: 1px solid CanvasText;
+  }
+
+  /* Le filet des cases « mot » est une ombre, effacée ici : un contour le remplace. Avant le
+     curseur, dont le contour de 3 px l'emporte. */
+  .cell--MD,
+  .cell--MT {
+    outline: 1px solid CanvasText;
+    outline-offset: -4px;
   }
 
   .cell--cursor {
@@ -2275,12 +2466,18 @@ kbd {
     outline-offset: -3px;
   }
 
-  .cell--cursor.cursor-h::after {
-    border-left-color: Highlight;
+  .cell--cursor::after {
+    background: Highlight;
+    forced-color-adjust: none;
   }
 
-  .cell--cursor.cursor-v::after {
-    border-top-color: Highlight;
+  .cell--cursor::before {
+    background: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .game:has([data-action='exchange-confirm']) .board {
+    filter: none;
   }
 
   .tile {

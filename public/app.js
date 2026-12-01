@@ -583,6 +583,8 @@ function renderView() {
     const changed = kind !== lastKind;
     app.innerHTML = html;
     lastKind = kind;
+    if (kind === 'game') observeDock(app.querySelector('.game__dock'));
+    else forgetDock();
     // Nouvelle vue (salon puis partie, par exemple) : elle s'affiche depuis le haut. Sinon, sur
     // téléphone, la partie s'ouvrirait au défilement du salon, le haut du plateau caché.
     if (changed) window.scrollTo(0, 0);
@@ -591,6 +593,35 @@ function renderView() {
   }
   syncBoardCursor();
   renderEnd(kind);
+}
+
+// Hauteur du bandeau du joueur (--dock-h, sur <html>) : la tablette en hauteur règle la taille
+// du plateau sur la place qui reste, et les notifications du téléphone se posent juste
+// au-dessus du bandeau. Réglée par CSSOM (les attributs style sont bloqués par la politique de
+// sécurité), et hors de #app : le rendu par régions n'en voit rien.
+
+let dockObserver = null;
+let dockHeight = null;
+
+function observeDock(el) {
+  if (!el || typeof ResizeObserver !== 'function') return;
+  dockObserver ??= new ResizeObserver((entries) => {
+    const entry = entries.at(-1);
+    const size = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+    const value = `${Math.ceil(size)}px`;
+    if (value === dockHeight) return;
+    dockHeight = value;
+    document.documentElement.style.setProperty('--dock-h', value);
+  });
+  dockObserver.disconnect();
+  dockObserver.observe(el);
+}
+
+function forgetDock() {
+  dockObserver?.disconnect();
+  if (dockHeight === null) return;
+  dockHeight = null;
+  document.documentElement.style.removeProperty('--dock-h');
 }
 
 function patchGame(app, regions) {
@@ -840,19 +871,24 @@ function renderBanner() {
   if (banner.textContent !== text) banner.textContent = text;
 }
 
+/** La plaque du nom du jeu ; « 2 à 4 joueurs » est un ornement : le titre lu est le nom seul. */
 function plaque(small = false) {
   return `<span class="plaque ${small ? 'plaque--small' : ''}"><span class="plaque__inner">${
-    small ? '' : '<span class="plaque__top">2 à 4 joueurs</span>'
+    small ? '' : '<span class="plaque__top" aria-hidden="true">2 à 4 joueurs</span>'
   }<span class="plaque__name">Lettres croisées</span></span></span>`;
 }
 
-/** `noValue` : sans la valeur en points (code du salon, où 5 et S se confondraient avec un chiffre). */
+/**
+ * `noValue` : sans la valeur en points (code du salon, où 5 et S se confondraient avec un
+ * chiffre). Un joker sans lettre (« ? ») porte une étoile dessinée en CSS : son texte reste
+ * vide, et son nom (« Joker ») est sur le bouton qui le porte.
+ */
 function tileHtml(letter, { blank = false, tag = 'span', classes = '', attrs = '', noValue = false } = {}) {
-  const shown = letter === '?' ? '' : letter;
-  const value = noValue || blank || letter === '?' ? 0 : letterValue(letter);
-  return `<${tag} class="tile ${blank || letter === '?' ? 'tile--blank' : ''} ${classes}" ${attrs}><span class="tile__l">${esc(
-    shown,
-  )}</span>${value > 0 ? `<span class="tile__v">${value}</span>` : ''}</${tag}>`;
+  const joker = letter === '?';
+  const value = noValue || blank || joker ? 0 : letterValue(letter);
+  return `<${tag} class="tile ${blank || joker ? 'tile--blank' : ''} ${classes}" ${attrs}><span class="tile__l${
+    joker ? ' tile__joker' : ''
+  }">${joker ? '' : esc(letter)}</span>${value > 0 ? `<span class="tile__v">${value}</span>` : ''}</${tag}>`;
 }
 
 // Accueil
@@ -1700,7 +1736,9 @@ function unseenView(g) {
   const items = Object.entries(counts)
     .map(
       ([letter, n]) =>
-        `<div class="unseen__item ${n <= 0 ? 'is-zero' : ''}">${tileHtml(letter)}<span>${letter === '?' ? 'joker' : ''} ×${Math.max(0, n)}</span></div>`,
+        `<div class="unseen__item ${n <= 0 ? 'is-zero' : ''}">${tileHtml(letter)}<span>${
+          letter === '?' ? '<span class="sr-only">joker </span>' : ' '
+        }×${Math.max(0, n)}</span></div>`,
     )
     .join('');
   return `<p class="empty unseen__intro">${total} ${plural(total, 'lettre', 'lettres')} encore en jeu, dans le sac ou chez vos adversaires.</p><div class="unseen">${items}</div>`;
@@ -2430,7 +2468,7 @@ function showRules() {
         <span><i class="sw sw--MD" aria-hidden="true">M×2</i>Mot compte double (et ★)</span>
         <span><i class="sw sw--MT" aria-hidden="true">M×3</i>Mot compte triple</span>
       </div>
-      <p>Les cases encadrées multiplient le mot. Sur un petit écran, les cases bonus portent ces mêmes codes : L pour lettre, M pour mot.</p>
+      <p>Les cases encadrées multiplient le mot. Quand le plateau est petit (téléphone ou fenêtre étroite), les cases bonus portent ces codes : L pour lettre, M pour mot.</p>
       <ul>
         <li>Une case bonus ne compte que le tour où une lettre y est posée.</li>
         <li>Poser ses sept lettres d’un coup rapporte 50 points de plus.</li>
