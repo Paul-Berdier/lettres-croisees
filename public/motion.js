@@ -332,28 +332,57 @@ const areaOf = (el) => (el.closest('#rack') ? 'rack' : el.closest('#board') ? 'b
 
 const tileNode = (id) => document.querySelector(`#app [data-tile-id="${CSS.escape(id)}"]`);
 
+/** Aucun geste armé : seules les lettres qui glissaient déjà continuent (voir captureArmed). */
+const NO_ARMING = { ids: [], rack: false, origin: null, stagger: 0 };
+
+/** Ce qui est à l'écran d'une lettre : la copie qui vole s'il y en a une, sinon son nœud. */
+function seenAt(id, el, arming) {
+  const flight = flights.get(id);
+  if (flight?.clone.isConnected) return { rect: flight.clone.getBoundingClientRect(), area: null, override: true, arming };
+  return el ? { rect: el.getBoundingClientRect(), area: areaOf(el), override: false, arming } : null;
+}
+
+/** Le glissement en cours d'une lettre du chevalet (Mélanger, lettre choisie ou voisine). */
+function sliding(el) {
+  const live = (anim) => anim.playState === 'running' || anim.playState === 'paused';
+  return el.getAnimations().find((anim) => (anim.id === 'lc-shuffle' || anim.id === 'lc-select') && live(anim)) ?? null;
+}
+
+/** Ce qu'il reste d'un mouvement, délai compris (en millisecondes). */
+function remaining(anim) {
+  const { delay = 0, duration = 0 } = anim.effect?.getTiming() ?? {};
+  return Math.max(0, delay + Number(duration) - (Number(anim.currentTime) || 0));
+}
+
 /**
  * Avant le rendu : la boîte actuelle de chaque lettre armée (mouvement en cours compris, pour
- * reprendre sans à-coup). Map id → { rect, area, override, arming }.
+ * reprendre sans à-coup). Les lettres du chevalet qui glissent encore (Mélanger interrompu par
+ * un toucher, « Reprendre »…) sont gardées aussi, armées ou non : un chevalet redessiné ne les
+ * fait pas sauter à leur place. Map id → { rect, area, override, arming, carry }.
  */
 export function captureArmed() {
   const arming = armed;
   armed = null;
   const before = new Map();
-  if (!arming || performance.now() - arming.at > ARM_MAX_AGE || !canAnimate()) return before;
-  for (const id of arming.ids) {
-    const origin = arming.origin?.[id];
-    const flight = flights.get(id);
-    const el = tileNode(id);
-    if (origin) before.set(id, { rect: origin, area: null, override: true, arming });
-    else if (flight?.clone.isConnected) before.set(id, { rect: flight.clone.getBoundingClientRect(), area: null, override: true, arming });
-    else if (el) before.set(id, { rect: el.getBoundingClientRect(), area: areaOf(el), override: false, arming });
-  }
-  if (arming.rack) {
-    for (const el of document.querySelectorAll('#rack [data-tile-id]')) {
-      const id = el.dataset.tileId;
-      if (!before.has(id)) before.set(id, { rect: el.getBoundingClientRect(), area: 'rack', override: false, arming });
+  if (!canAnimate()) return before;
+  const fresh = Boolean(arming) && performance.now() - arming.at <= ARM_MAX_AGE;
+  if (fresh) {
+    for (const id of arming.ids) {
+      const origin = arming.origin?.[id];
+      const seen = origin ? { rect: origin, area: null, override: true, arming } : seenAt(id, tileNode(id), arming);
+      if (seen) before.set(id, seen);
     }
+    if (arming.rack) {
+      for (const el of document.querySelectorAll('#rack [data-tile-id]')) {
+        const id = el.dataset.tileId;
+        if (!before.has(id)) before.set(id, seenAt(id, el, arming));
+      }
+    }
+  }
+  for (const el of document.querySelectorAll('#rack [data-tile-id]')) {
+    const id = el.dataset.tileId;
+    const anim = before.has(id) ? null : sliding(el);
+    if (anim) before.set(id, { rect: el.getBoundingClientRect(), area: 'rack', override: false, arming: fresh ? arming : NO_ARMING, carry: remaining(anim) });
   }
   return before;
 }
@@ -367,11 +396,17 @@ const px = (n) => `${Math.round(n * 10) / 10}px`;
  */
 export function moveTiles(before) {
   if (!before?.size || !canAnimate()) return;
-  for (const [id, { rect: from, area, override, arming }] of before) {
+  for (const [id, { rect: from, area, override, arming, carry }] of before) {
     const el = tileNode(id);
     if (!el) {
       cancelFlight(id);
       continue;
+    }
+    // Lettre qui glissait sur le chevalet sans être touchée : si son nœud est gardé tel quel, à
+    // la même place, elle continue toute seule ; sinon elle repart d'où elle était.
+    if (carry !== undefined && sliding(el)) {
+      const now = el.getBoundingClientRect();
+      if (Math.abs(now.left - from.left) < 0.5 && Math.abs(now.top - from.top) < 0.5) continue;
     }
     cancelFlight(id);
     // Un nœud gardé tel quel (case inchangée) peut encore bouger : on mesure sa vraie place.
@@ -384,7 +419,13 @@ export function moveTiles(before) {
     if (!override && area && area === destArea) {
       const { dx, dy } = flipDelta(from, to);
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-      if (area === 'rack' && arming.rack && !arming.ids.length) {
+      if (carry !== undefined) {
+        play(el, [{ translate: `${px(dx)} ${px(dy)}` }, { translate: '0 0' }], {
+          id: 'lc-shuffle',
+          duration: Math.round(Math.min(DUR.shuffle, Math.max(120, carry))),
+          easing: EASE.out,
+        });
+      } else if (area === 'rack' && arming.rack && !arming.ids.length) {
         // Mélanger : chaque lettre déplacée passe en arc au-dessus des autres.
         if (Math.abs(dx) < 0.5) continue;
         const arc = 0.08 * to.width;
@@ -622,6 +663,54 @@ function centerOf(cells) {
   return Number.isFinite(left) ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null;
 }
 
+/** Écart du « +50 » au-dessus du centre du mot (bottom de .burst__label, style.css). */
+const BURST_LABEL_BOTTOM = 14;
+
+/** Plus grande échelle de l'éclair d'une case (images clés de flashWords). */
+const FLASH_MAX_SCALE = 1.16;
+
+/**
+ * Boîte du facteur d'un éclair à sa plus grande taille : l'éclair grandit depuis le centre de
+ * sa case, et l'étiquette avec lui.
+ */
+function flashLabelBox(el) {
+  const host = el.parentElement;
+  const cell = host.parentElement.getBoundingClientRect();
+  const cx = cell.left + cell.width / 2;
+  const cy = cell.top + cell.height / 2;
+  const k = FLASH_MAX_SCALE / (Number.parseFloat(getComputedStyle(host).scale) || 1);
+  const r = el.getBoundingClientRect();
+  return { left: cx + (r.left - cx) * k, right: cx + (r.right - cx) * k, top: cy + (r.top - cy) * k, bottom: cy + (r.bottom - cy) * k };
+}
+
+/**
+ * Le « +50 » ne couvre jamais le facteur d'une case « mot ×2 » ou « mot ×3 » qui s'éclaire
+ * (mot de sept lettres centré sur l'étoile, par exemple) : il monte au-dessus. Mesuré à
+ * l'image 0 de son mouvement (échelle 0,9), puis là où il se tient, entier et 12 à 16 px plus
+ * haut, tant que l'éclair dure.
+ */
+function clearFlashLabels(label) {
+  const flashes = [...document.querySelectorAll('.cell-flash__label')].map(flashLabelBox);
+  if (!flashes.length) return;
+  const start = label.getBoundingClientRect();
+  const width = start.width / 0.9;
+  const height = start.height / 0.9;
+  const cx = (start.left + start.right) / 2;
+  const cy = (start.top + start.bottom) / 2;
+  const left = cx - width / 2;
+  const right = cx + width / 2;
+  const gap = 4;
+  let lift = 0;
+  for (let pass = 0; pass < flashes.length; pass++) {
+    const top = cy - 16 - height / 2 - lift;
+    const bottom = cy - 12 + height / 2 - lift;
+    const hit = flashes.find((f) => left < f.right + gap && right > f.left - gap && top < f.bottom + gap && bottom > f.top - gap);
+    if (!hit) break;
+    lift += bottom - (hit.top - gap);
+  }
+  if (lift > 0) label.style.bottom = `${Math.ceil(BURST_LABEL_BOTTOM + lift)}px`;
+}
+
 const BURST_COLORS = ['ocre', 'garance', 'vert', 'ciel', 'buis'];
 const BURST_SIZES = ['s', 'm', 'l'];
 
@@ -681,6 +770,7 @@ export function burst(cells, { delay = 0 } = {}) {
       { id: 'lc-burst-label', duration: DUR.burst, delay, easing: EASE.out },
     ),
   );
+  clearFlashLabels(label);
   Promise.allSettled(anims.filter(Boolean).map((anim) => anim.finished)).then(() => box.remove());
   return box;
 }
@@ -845,9 +935,10 @@ export function leaveToast(el) {
     el.remove();
     for (const [other, rect] of before) {
       if (!other.isConnected || other.classList.contains('toast--leaving')) continue;
-      // Une notification masquée (téléphone : une seule à la fois) apparaît sur place.
+      // Une notification masquée (téléphone : une seule à l'écran, les autres réduites à un
+      // pixel pour rester lues) apparaît sur place.
       const now = other.getBoundingClientRect();
-      if (!rect.width || !now.width) continue;
+      if (rect.width < 2 || now.width < 2) continue;
       const { dx, dy } = flipDelta(rect, now);
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       play(other, [{ translate: `${px(dx)} ${px(dy)}` }, { translate: '0 0' }], {

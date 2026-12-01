@@ -191,6 +191,10 @@ salon, le classement final révélé du dernier au premier. Tout est dans
   geste (clic, toucher, glisser : `event.detail > 0`). Jamais par une classe laissée
   dans le HTML : une région redessinée pour une autre raison (discussion, onglet,
   mise en page, son) ne rejoue rien. Le clavier ne fait voler aucune lettre.
+- **Interrompu, jamais coupé.** Un geste pendant un mouvement (toucher une lettre
+  pendant Mélanger, Mélanger pendant « Reprendre ») redessine le chevalet : chaque
+  lettre qui glissait ou volait repart de là où elle est à l'écran, sans sauter à sa
+  place (`captureArmed` mesure aussi les lettres en mouvement et les copies en vol).
 - **Jamais au premier affichage.** `<html data-motion="off">` au chargement, à la
   reprise d'une place et pendant une coupure ; `on` deux images après le premier
   rendu. Les boîtes de dialogue ne s'ouvrent en fondu que si c'est `on`.

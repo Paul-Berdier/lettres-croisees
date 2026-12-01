@@ -18,6 +18,8 @@
   --buis-light: #f4e4c3;
   --buis-edge: #b8955a;
   --buis-ink: #2b1f0d;
+  /* Bord des petits jetons de la carte des scores : 4,4:1 sur la carte et sur l'ocre pâle. */
+  --pip-edge: #8a6a33;
 
   --garance: #b33b2e;
   --ocre: #d39a2b;
@@ -94,6 +96,7 @@
     --focus: #d39a2b;
     --tab-line: #5f9bd5;
     --field-line: #6b7891;
+    --pip-edge: var(--buis-edge);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
     color-scheme: dark;
   }
@@ -407,7 +410,7 @@ textarea {
   margin: 0 auto;
   padding: var(--sp-6) 0 40px;
   display: grid;
-  gap: 18px;
+  gap: var(--sp-4);
   justify-items: center;
 }
 
@@ -445,7 +448,7 @@ textarea {
   width: 100%;
   padding: var(--sp-5);
   display: grid;
-  gap: 20px;
+  gap: var(--sp-5);
 }
 
 /* Deux choix de même poids : jouer tout de suite, ou avec des amis. */
@@ -637,7 +640,12 @@ textarea {
   white-space: nowrap;
 }
 
-/* Sa propre pastille dit « vous » à la place du nom, qu'on connaît : « vous 58 ». */
+/* Sa propre pastille dit « vous » à la place du nom, qu'on connaît : « vous 58 ». Elle garde
+   toute sa largeur (« vous 214 ») : ce sont les noms des autres qui se raccourcissent. */
+.chip.is-you {
+  flex-shrink: 0;
+}
+
 .chip.is-you .chip__name {
   display: none;
 }
@@ -726,12 +734,12 @@ textarea {
 
 .lobby__side {
   display: grid;
-  gap: 20px;
+  gap: var(--sp-5);
   align-content: start;
 }
 
 .lobby__prefs {
-  padding: 20px var(--sp-5) var(--sp-5);
+  padding: var(--sp-5);
   display: grid;
   gap: var(--sp-4);
 }
@@ -838,14 +846,14 @@ textarea {
   flex: none;
   width: 36px;
   height: 36px;
-  font-size: 22px;
+  font-size: var(--fs-4);
 }
 
 .seat__tile--bot,
 .seat__tile--empty {
   display: grid;
   place-items: center;
-  border-radius: 5px;
+  border-radius: var(--r-s);
 }
 
 .seat__tile--bot {
@@ -1081,12 +1089,12 @@ textarea {
   padding: 0 var(--sp-4) var(--sp-2);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
-  grid-template-rows: auto auto minmax(220px, 1fr);
+  grid-template-rows: auto auto minmax(150px, 1fr);
   grid-template-areas:
     'board scores'
     'board dock'
     'board tabs';
-  gap: 14px 20px;
+  gap: var(--sp-3) 20px;
   align-items: start;
 }
 
@@ -1108,6 +1116,43 @@ textarea {
   grid-area: tabs;
   align-self: stretch;
   min-height: 0;
+}
+
+/* Grand écran : la partie tient dans la fenêtre. La barre du haut, puis la grille sur toute la
+   hauteur qui reste : la dernière ligne de la colonne de droite (les onglets) prend ce que
+   laissent les scores et le bandeau, et son panneau défile à l'intérieur. Un long historique ou
+   une longue discussion n'allongent donc jamais la page, et le plateau reste en place. Fenêtre
+   trop basse pour le minimum des onglets (150 px) : la page défile, comme avant. */
+@media (min-width: 901px) {
+  .app:has(> .game) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  .app:has(> .game) > .topbar {
+    flex: none;
+  }
+
+  .app > .game {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .game__tabs .tabs__panel {
+    max-height: none;
+  }
+
+  /* Discussion : les messages défilent au-dessus du champ, toujours visible en bas. */
+  .game__tabs .chat {
+    height: 100%;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .game__tabs .chat__list {
+    max-height: 100%;
+    align-self: end;
+  }
 }
 
 /* Bas de la page : « Abandonner » ou « Quitter le salon », sur téléphone seulement. */
@@ -1732,9 +1777,19 @@ textarea {
     width: 100%;
   }
 
+  .dock {
+    gap: var(--sp-2);
+  }
+
+  /* L'aperçu garde la hauteur de l'aide la plus longue (trois lignes dans la colonne) : un
+     geste (lettre choisie, curseur, lettre posée) ne fait bouger ni « Jouer » ni les onglets. */
+  .dock__preview .preview {
+    min-height: calc(3 * 1.45em);
+  }
+
   .actions {
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--sp-2);
   }
 
   .actions__spacer {
@@ -1768,9 +1823,9 @@ textarea {
 /* Scores */
 
 .scores {
-  padding: 16px 18px 14px;
+  padding: var(--sp-3) var(--sp-4);
   display: grid;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .carnet {
@@ -1812,11 +1867,21 @@ textarea {
 }
 
 .carnet__rack {
-  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-1);
   color: var(--muted);
 }
 
-/* Réglette des lettres restantes : un petit jeton de buis par lettre. */
+.carnet__count {
+  min-width: 1ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Réglette des lettres restantes : un petit jeton de buis par lettre, bordé de buis foncé
+   (--pip-edge : 3:1 au moins sur la carte et sur la ligne du joueur qui a la main). */
 .pips {
   display: flex;
   gap: 2px;
@@ -1827,14 +1892,15 @@ textarea {
   height: 8px;
   border-radius: 1px;
   background: var(--buis);
-  box-shadow: inset 0 -2px 0 var(--buis-edge);
+  box-shadow: inset 0 0 0 1px var(--pip-edge), inset 0 -2px 0 var(--pip-edge);
 }
 
 .carnet__pts {
   min-width: 3ch;
   text-align: right;
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: var(--fs-5);
+  line-height: 1.05;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1937,7 +2003,10 @@ textarea {
   font-size: 12px;
 }
 
+/* Bloc conteneur de ce qu'il contient en position absolue (textes lus .sr-only) : ils défilent
+   avec le panneau, au lieu d'allonger la page sous lui. */
 .tabs__panel {
+  position: relative;
   min-height: 0;
   max-height: 520px;
   overflow-y: auto;
@@ -2182,7 +2251,7 @@ textarea {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: linear-gradient(170deg, var(--buis-light), var(--buis) 70%);
   box-shadow: inset 0 -3px 0 var(--buis-edge), 0 1px 1px rgb(0 0 0 / 0.25);
   color: var(--buis-ink);
@@ -2266,7 +2335,7 @@ textarea {
   position: sticky;
   bottom: 0;
   display: grid;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-inline: calc(-1 * var(--sp-5));
   padding: var(--sp-3) var(--sp-5);
   background: var(--panel);
@@ -2651,15 +2720,31 @@ kbd {
 }
 
 /* Partie sur grand écran : les notifications se posent au bas de la colonne de droite (sur
-   les onglets), jamais sur le plateau, le chevalet ni les actions. « body > » : passées dans
-   une boîte de dialogue ouverte, elles gardent leur place habituelle, centrées. */
+   les onglets), jamais sur le plateau, le chevalet ni les actions. Discussion ouverte : juste
+   au-dessus de son champ (--toast-bottom, mesuré par le script), qui reste libre. « body > » :
+   passées dans une boîte de dialogue ouverte, elles gardent leur place habituelle, centrées. */
 @media (min-width: 901px) {
   body:has(> #app .game) > .toasts {
     left: auto;
     right: max(16px, calc((100% - 1280px) / 2 + 16px));
     translate: none;
     width: 360px;
-    bottom: 16px;
+    bottom: var(--toast-bottom, 16px);
+  }
+
+  /* Trop de notifications pour la place sous le bandeau (data-single, posé par le script) : la
+     plus récente seule à l'écran, les autres restent lues (voir téléphone). */
+  body:has(> #app .game) > .toasts[data-single] > .toast:not(:last-child):not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -2801,9 +2886,12 @@ kbd {
     line-height: 1.3;
   }
 
-  /* Les notifications de la partie se posent juste au-dessus du bandeau (voir téléphone). */
+  /* Les notifications de la partie se posent sous le bandeau, entre le plateau et lui, ou sur
+     la ligne de l'aperçu (--toast-bottom, voir placeToasts dans public/app.js), pas sur le
+     plateau. Aussi larges que le bandeau, elles y tiennent sur une ligne. */
   body:has(> #app .game__dock) > .toasts {
     bottom: var(--toast-bottom, calc(var(--dock-h, 240px) + 6px));
+    width: min(100% - var(--sp-6), 720px);
   }
 }
 
@@ -3012,24 +3100,25 @@ kbd {
     min-width: 0;
   }
 
-  /* En partie, une seule notification à la fois, sur une ligne, posée sous le bandeau s'il
-     reste la place, sinon juste au-dessus (--toast-bottom, mesuré par le script) : elle ne
-     cache ni les scores, ni le chevalet, ni « Jouer ». */
+  /* En partie, une seule notification à l'écran, posée sous le bandeau s'il reste la place,
+     sinon juste au-dessus (--toast-bottom, mesuré par le script) : elle ne cache ni les
+     scores, ni le chevalet, ni « Jouer ». Son texte passe à la ligne : rien n'est coupé. */
   body:has(> #app .game__dock) > .toasts {
     --toast-dir: 1;
     top: auto;
     bottom: var(--toast-bottom, calc(var(--dock-h, 200px) + 6px));
   }
 
-  body:has(> #app .game__dock) > .toasts > .toast:not(:last-child) {
-    display: none;
+  /* Toute la largeur et des lignes serrées : deux lignes tiennent sur la ligne de l'aperçu,
+     entre le chevalet et les actions. */
+  body:has(> #app .game__dock) > .toasts {
+    width: calc(100% - var(--sp-4));
   }
 
-  body:has(> #app .game__dock) > .toasts > .toast:not(.toast--chat) {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding-block: var(--sp-2);
+  body:has(> #app .game__dock) > .toasts > .toast {
+    padding: var(--sp-1) var(--sp-3);
+    font-size: var(--fs-2);
+    line-height: 1.25;
   }
 
   /* « À vous de jouer. » reste lu, mais la ligne du tour l'affiche déjà. */
@@ -3045,6 +3134,36 @@ kbd {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+/* Téléphone et tablette en hauteur, en partie : une seule notification à l'écran, la plus
+   récente. Les autres sont masquées à l'écran mais restent lues (jamais display: none : une
+   notification arrivée dans le même instant que la suivante ne serait pas annoncée). Un
+   message de la discussion qu'on atteint au clavier se montre. */
+@media (max-width: 640px), (max-width: 900px) and (orientation: portrait) {
+  body:has(> #app .game__dock) > .toasts > .toast:not(:last-child):not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Notification posée sur la ligne de l'aperçu (téléphone, tablette en hauteur : voir
+   placeToasts) : l'aperçu s'efface le temps qu'elle reste, sans quitter ce que lisent les
+   lecteurs d'écran (opacité seulement). */
+body:has(> .toasts[data-over='preview'] > .toast:not(.toast--leaving)) > #app .dock__preview .preview {
+  opacity: 0;
+}
+
+:root[data-motion='on'] .dock__preview .preview {
+  transition: opacity 140ms var(--ease-out);
 }
 
 /* Petit écran peu haut (la plupart des téléphones, barres du navigateur comprises) : une seule

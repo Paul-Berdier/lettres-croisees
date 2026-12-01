@@ -104,8 +104,9 @@ test('fin de partie : bandeau du résultat, « Revanche » à l’écran, et le 
   await expect(leader.locator('#end-title')).toBeFocused();
   await expect(leader.locator('#end-title')).toHaveText('Vous avez gagné !');
   await expect(leader.locator('.end')).toHaveClass(/end--won/);
-  await expect(leader.locator('.highlights .mini-word')).toHaveCount(1);
-  await expect(leader.locator('.highlights')).toContainText(`Meilleur coup : `);
+  // Changement voulu : le mot le plus long est lui aussi en petits jetons (une ligne chacun).
+  await expect(leader.locator('.highlights li', { hasText: 'Meilleur coup : ' }).locator('.mini-word')).toHaveCount(1);
+  await expect(leader.locator('.highlights li', { hasText: 'Mot le plus long : ' }).locator('.mini-word')).toHaveCount(1);
 
   // Chez celui qui a abandonné, en 375 × 667 : « Revanche » à l'écran sans faire défiler la boîte.
   const otherDialog = other.locator('#end-dialog');
@@ -122,6 +123,88 @@ test('fin de partie : bandeau du résultat, « Revanche » à l’écran, et le 
   await expect(otherDialog).not.toHaveAttribute('open', '');
   await expect(other.locator('.game__dock .notice')).toContainText('Partie terminée. Vous aviez abandonné.');
   await expect(other.locator('[data-action="show-end"]')).toBeFocused();
+});
+
+/** Le joueur qui a la main pose une lettre : au centre d'abord, puis à côté d'une lettre posée. */
+async function playOneLetter(page) {
+  const target = await page.evaluate(() => {
+    const filled = (r, c) => Boolean(document.querySelector(`#cell-${r}-${c} .tile:not(.tile--pending)`));
+    if (!filled(7, 7)) return { row: 7, col: 7, count: 2 };
+    for (let r = 0; r < 15; r++) {
+      for (let c = 0; c < 15; c++) {
+        if (filled(r, c)) continue;
+        const near = [
+          [r - 1, c],
+          [r + 1, c],
+          [r, c - 1],
+          [r, c + 1],
+        ].some(([a, b]) => a >= 0 && b >= 0 && a < 15 && b < 15 && filled(a, b));
+        if (near) return { row: r, col: c, count: 1 };
+      }
+    }
+    return null;
+  });
+  const letters = await rackLetters(page);
+  await cell(page, target.row, target.col).click();
+  for (const letter of letters.slice(0, target.count)) await page.keyboard.press(letter);
+  await expect(page.locator('.preview--ok')).toBeVisible();
+  await page.locator('[data-action="play"]').click();
+  await expect(page.locator('.turn--mine')).toHaveCount(0);
+}
+
+const boxOf = (page, selector) =>
+  page.evaluate((s) => {
+    const r = document.querySelector(s)?.getBoundingClientRect();
+    return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+  }, selector);
+const overlap = (a, b) => Boolean(a && b) && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+test('grand écran : la partie tient dans la fenêtre, même avec un long historique et une longue discussion', async ({ openRoom }, testInfo) => {
+  test.skip(isPhone(testInfo), 'grand écran seulement');
+  test.setTimeout(60_000);
+  const { host, guest } = await openRoom();
+  const pages = [host.page, guest.page];
+  for (const page of pages) await page.setViewportSize({ width: 1280, height: 800 });
+  for (let i = 0; i < 13; i++) await playOneLetter(await currentPage(pages));
+  // Celui qui attend son tour regarde : longue discussion, puis le coup de l'autre.
+  const mover = await currentPage(pages);
+  const viewer = pages.find((page) => page !== mover);
+  await expect(viewer.locator('.history li')).toHaveCount(13);
+  // Dix messages, cinq de chaque côté (le serveur en accepte huit par joueur en dix secondes).
+  for (const page of [viewer, mover]) await page.locator('#tab-chat').click();
+  for (let i = 0; i < 10; i++) {
+    const author = i % 2 ? mover : viewer;
+    await author.locator('#chat-input').fill(`Message ${i + 1}, assez long pour tenir sur deux lignes dans la colonne de droite`);
+    await author.locator('#chat-input').press('Enter');
+    await expect(viewer.locator('.chat__list li')).toHaveCount(i + 1);
+  }
+  await mover.locator('#tab-history').click();
+
+  for (const [width, height] of [
+    [1280, 800],
+    [1024, 700],
+  ]) {
+    await resize(viewer, width, height);
+    for (const tab of ['history', 'unseen', 'dico', 'chat']) {
+      await viewer.locator(`#tab-${tab}`).click();
+      const size = await viewer.evaluate(() => ({ scroll: document.documentElement.scrollHeight, inner: innerHeight }));
+      expect(size.scroll, `${width}×${height}, onglet ${tab} : la page ne défile pas`).toBeLessThanOrEqual(size.inner);
+    }
+    // Discussion ouverte : son champ et le plateau sont à l'écran.
+    expect(await inViewport(viewer.locator('#chat-input')), `${width}×${height} : champ de la discussion à l’écran`).toBe(true);
+    expect(await inViewport(viewer.locator('#board')), `${width}×${height} : plateau à l’écran`).toBe(true);
+  }
+
+  // Le coup de l'autre, discussion ouverte : la notification ne cache pas le champ.
+  await resize(viewer, 1280, 800);
+  await playOneLetter(mover);
+  const toast = viewer.locator('#toasts .toast', { hasText: ' joue ' }).last();
+  await expect(toast).toBeVisible();
+  const shown = await toast.boundingBox();
+  const box = { left: shown.x, right: shown.x + shown.width, top: shown.y, bottom: shown.y + shown.height };
+  for (const selector of ['#chat-form', '#board', '.game__dock']) {
+    expect(overlap(box, await boxOf(viewer, selector)), `notification sur ${selector}`).toBe(false);
+  }
 });
 
 test('téléphone : scores en une ligne, « vous » à la place de son nom, « Ordi · niveau » pour l’ordinateur', async ({ newPlayer }, testInfo) => {
@@ -147,6 +230,32 @@ test('téléphone : scores en une ligne, « vous » à la place de son nom, « O
   await expect(page.locator('.carnet')).toContainText('Ordinateur (moyen)');
   for (const chip of await page.locator('.chip').all()) await expect(chip).toHaveAttribute('data-player-id', /.+/);
   for (const row of await page.locator('.carnet li').all()) await expect(row).toHaveAttribute('data-player-id', /.+/);
+
+  // Scores à trois chiffres (milieu de partie), en 320 et 375 px : sa pastille garde toute sa
+  // largeur, rien ne déborde sur l'autre pastille ni sur le sac. Les nombres sont écrits dans
+  // les pastilles le temps de la mesure.
+  for (const width of [320, 375]) {
+    await resize(page, width, 640);
+    const layout = await page.evaluate(() => {
+      for (const [i, el] of [...document.querySelectorAll('.chip .chip__pts')].entries()) el.textContent = i === 0 ? '214' : '187';
+      const box = (el) => el.getBoundingClientRect();
+      const chips = [...document.querySelectorAll('.chip')].map((chip) => ({
+        you: chip.classList.contains('is-you'),
+        box: box(chip),
+        pts: box(chip.querySelector('.chip__pts')),
+        overflow: chip.scrollWidth - chip.clientWidth,
+      }));
+      return { chips, bag: box(document.querySelector('.chips__bag')) };
+    });
+    const [a, b] = layout.chips;
+    const mineChip = layout.chips.find((chip) => chip.you);
+    expect(mineChip.overflow, `${width} px : « vous 214 » en entier`).toBeLessThanOrEqual(0);
+    for (const chip of layout.chips) {
+      expect(chip.pts.right, `${width} px : points dans leur pastille`).toBeLessThanOrEqual(chip.box.right + 0.5);
+      expect(chip.box.right, `${width} px : pastille avant le sac`).toBeLessThanOrEqual(layout.bag.left + 0.5);
+    }
+    expect(a.box.right, `${width} px : pastilles côte à côte`).toBeLessThanOrEqual(b.box.left + 0.5);
+  }
 });
 
 test('téléphone : à quatre, aucun nom réduit à une lettre en 320 et 375 px', async ({ openRoom }, testInfo) => {

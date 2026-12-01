@@ -458,10 +458,19 @@ test('gestes : choisir, poser, reprendre, Reprendre, Échap et Mélanger', async
   expect(waapi(log, 'lc-select')).toHaveLength(1);
   expect(yOf(waapi(log, 'lc-select')[0].keyframes[0].translate)).toBeCloseTo(6, 0);
   expect(waapi(log, 'lc-select')[0].duration).toBe(140);
-  // Rendue par el.click() (clavier, programme) : sans mouvement.
+  // Rendue par el.click() (programme) : sans mouvement. On attend d'abord la fin de la montée :
+  // pendant elle, la lettre est encore à sa place d'avant et rien ne bougerait de toute façon.
+  await expect.poll(() => running(me)).toBe(0);
   await me.evaluate((id) => document.querySelector(`[data-tile-id="${id}"]`).click(), firstId);
   expect(await pressed(firstId)).toBe('false');
   expect(ours(await read(me))).toEqual([]);
+  // Au clavier (Entrée deux fois sur une lettre) : choisie puis rendue, sans mouvement.
+  await tile.focus();
+  await me.keyboard.press('Enter');
+  expect(await pressed(firstId)).toBe('true');
+  await me.keyboard.press('Enter');
+  expect(await pressed(firstId)).toBe('false');
+  expect(ours(await read(me)), 'clavier : aucun mouvement').toEqual([]);
 
   // Poser d'un clic : la lettre vole jusqu'à sa case, puis s'y pose avec un petit rebond.
   await tile.click();
@@ -532,15 +541,102 @@ test('gestes : choisir, poser, reprendre, Reprendre, Échap et Mélanger', async
   await me.locator('[data-action="shuffle"]').click();
   const after = await ids();
   const moved = after.filter((id, i) => before[i] !== id);
-  await me.waitForTimeout(30);
-  const target = me.locator('.tile--rack').nth(3);
-  await target.click({ timeout: 2_000 });
-  await expect(target).toHaveAttribute('aria-pressed', 'true');
   log = await read(me);
   const shuffles = waapi(log, 'lc-shuffle');
   expect(shuffles.map((e) => e.target.tile).sort()).toEqual([...moved].sort());
   expect(shuffles.every((e) => e.duration === 300 && e.delay === 0)).toBe(true);
+  const target = me.locator('.tile--rack').nth(3);
+  await target.click({ timeout: 2_000 });
+  await expect(target).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => running(me)).toBe(0);
+  await me.evaluate(() => document.querySelector('.tile--rack[aria-pressed="true"]')?.click());
+  await read(me);
+
+  // Toucher une lettre pendant le mélange (à 50 ms) : le chevalet est redessiné, mais aucune
+  // lettre ne saute à sa place ; chacune y glisse depuis là où elle est. Le mélange est arrêté
+  // à 50 ms le temps du toucher (rien ne dépend de la charge de la machine), et chaque lettre
+  // est mesurée juste avant et juste après le clic, dans la même tâche.
+  const jump = await interruptShuffle(me, 3);
+  expect(jump.slid, 'des lettres glissaient au moment du toucher').toBeGreaterThan(0);
+  expect(jump.pressed, 'la lettre touchée est choisie').toBe('true');
+  expect(jump.max, 'aucune lettre ne saute au toucher').toBeLessThan(1);
+  await expect.poll(() => running(me)).toBe(0);
+  await read(me);
+  await me.evaluate(() => document.querySelector('.tile--rack[aria-pressed="true"]')?.click());
+
+  // « Reprendre », puis Mélanger pendant le retour (à 80 ms) : les lettres qui volent vers le
+  // chevalet continuent depuis là où elles sont, sans disparaître ni réapparaître ailleurs.
+  for (const col of [0, 1, 2]) {
+    await me.locator('.tile--rack:not(.tile--blank)').first().click();
+    await cell(me, 0, col).click();
+    await expect(cell(me, 0, col).locator('.tile--pending')).toHaveCount(1);
+  }
+  await expect.poll(() => running(me)).toBe(0);
+  await read(me);
+  const flights = await me.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const click = (el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        const clones = () =>
+          [...document.querySelectorAll('.fx .tile--flight')].map((el) => {
+            const r = el.getBoundingClientRect();
+            return [r.left, r.top];
+          });
+        click(document.querySelector('[data-action="recall"]'));
+        for (const anim of document.getAnimations()) {
+          if (anim.id !== 'lc-fly') continue;
+          anim.pause();
+          anim.currentTime = 80;
+        }
+        requestAnimationFrame(() => {
+          const was = clones();
+          click(document.querySelector('[data-action="shuffle"]'));
+          const now = clones();
+          const gap = was.map(([x, y]) => Math.min(...now.map(([a, b]) => Math.max(Math.abs(a - x), Math.abs(b - y)))));
+          resolve({ was: was.length, now: now.length, max: Math.max(...gap) });
+        });
+      }),
+  );
+  expect(flights.was, 'trois lettres en vol').toBe(3);
+  expect(flights.now, 'toujours en vol après Mélanger').toBe(3);
+  expect(flights.max, 'chaque lettre repart d’où elle était').toBeLessThan(1);
+  await expect(me.locator('.fx > *')).toHaveCount(0);
+  expect(await rackLabels(me)).toHaveLength(7);
 });
+
+/**
+ * Mélanger, arrêter le mélange à 50 ms, puis cliquer (clic de souris, detail 1) sur la lettre
+ * n° `index` du chevalet. Renvoie le plus grand écart d'une lettre du chevalet entre juste
+ * avant et juste après le clic, le nombre de lettres qui glissaient, et l'état de la lettre.
+ */
+const interruptShuffle = (page, index) =>
+  page.evaluate(
+    (index) =>
+      new Promise((resolve) => {
+        const rack = () => document.getElementById('rack');
+        const rects = () =>
+          Object.fromEntries([...rack().querySelectorAll('[data-tile-id]')].map((el) => [el.dataset.tileId, el.getBoundingClientRect()]));
+        const click = (el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        click(document.querySelector('[data-action="shuffle"]'));
+        const slides = document.getAnimations().filter((anim) => anim.id === 'lc-shuffle');
+        for (const anim of slides) {
+          anim.pause();
+          anim.currentTime = 50;
+        }
+        requestAnimationFrame(() => {
+          const tile = rack().querySelectorAll('.tile--rack')[index];
+          const id = tile.dataset.tileId;
+          const was = rects();
+          click(tile);
+          const now = rects();
+          const moves = Object.keys(now)
+            .filter((key) => key in was)
+            .map((key) => Math.max(Math.abs(now[key].left - was[key].left), Math.abs(now[key].top - was[key].top)));
+          resolve({ max: Math.max(...moves), slid: slides.length, pressed: document.querySelector(`[data-tile-id="${id}"]`).getAttribute('aria-pressed') });
+        });
+      }),
+    index,
+  );
 
 test('glisser : la lettre se soulève, plus droite au doigt', async ({ openRoom }, testInfo) => {
   const { host, guest } = await openRoom({ record: true });
@@ -576,7 +672,7 @@ test('glisser : la lettre se soulève, plus droite au doigt', async ({ openRoom 
   expect(waapi(log, 'lc-settle').map((e) => e.target.cell)).toEqual(['cell-8-7']);
 });
 
-test('mot refusé : les lettres du tour font non de la tête, pas quand la connexion est perdue', async ({ openRoom }) => {
+test('mot refusé : les lettres du tour font non de la tête, pas sans réponse du serveur ni sans connexion', async ({ openRoom }) => {
   const { host, guest } = await openRoom({ record: true });
   const me = await currentPage([host.page, guest.page]);
   await captureSocket(me);
@@ -594,6 +690,20 @@ test('mot refusé : les lettres du tour font non de la tête, pas quand la conne
   expect(shakes[0].target.cls).toContain('tile--pending');
   expect(shakes[0].duration).toBe(320);
   await expect(cell(me, 0, 0).locator('.tile--pending')).toHaveCount(1);
+
+  // Connecté, mais le serveur ne répond pas à temps : le message le dit, le coup n'y est pour
+  // rien. Les mouvements restent permis (pas de coupure) : seule la règle « refus du serveur
+  // seulement » empêche ici les lettres de bouger.
+  await expect.poll(() => running(me)).toBe(0);
+  await me.evaluate(() => {
+    window.__socket.timeout = () => ({ emit: (event, payload, ack) => setTimeout(() => ack(new Error('délai dépassé')), 0) });
+  });
+  await me.locator('[data-action="play"]').click();
+  await expect(me.locator('.toast--error').last()).toHaveText('Le serveur ne répond pas. Réessayez.');
+  await expect(me.locator('html')).toHaveAttribute('data-motion', 'on');
+  await me.waitForTimeout(350);
+  expect(waapi(await read(me), 'lc-shake'), 'délai dépassé : aucun mouvement').toEqual([]);
+  await me.evaluate(() => delete window.__socket.timeout);
 
   // Connexion coupée : le message le dit, le coup n'y est pour rien.
   await me.evaluate(() => window.__socket.disconnect());

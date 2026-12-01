@@ -350,6 +350,44 @@ test('fin de partie : bandeau et notifications passent dans la boîte, visibles 
   await expect(banner).toBeVisible();
 });
 
+test('notifications : tout est lu et rien n’est coupé, même à 320 px et masquées par la suivante', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const pages = [host.page, guest.page];
+  const me = await currentPage(pages);
+  const other = otherOf(pages, me);
+  await other.setViewportSize({ width: 320, height: 568 });
+
+  // L'autre prépare son coup en attendant : une lettre sur la case centrale, que le coup prend.
+  await other.locator('.tile--rack:not(.tile--blank)').first().click();
+  await cell(other, 7, 7).click();
+  await expect(cell(other, 7, 7).locator('.tile--pending')).toBeVisible();
+  const letters = await rackLetters(me);
+  await cell(me, 7, 7).click();
+  for (const letter of letters.slice(0, 2)) await me.keyboard.press(letter);
+  await expect(me.locator('.preview--ok')).toBeVisible();
+  await me.locator('[data-action="play"]').click();
+
+  // Le coup, « À vous de jouer » et la lettre revenue : une seule notification, lue en entier.
+  const toasts = other.locator('#toasts .toast');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toHaveText(
+    /joue [A-Z]+ : \d+ points?\. À vous de jouer\. Une case de votre coup a été prise : la lettre est revenue sur votre chevalet\.$/,
+  );
+  expect(await exposedToScreenReaders(other, '#toasts .toast'), 'coup adverse lu').toBe(true);
+  const fits = (locator) => locator.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+  expect(await fits(toasts.first()), 'coup adverse en entier à 320 px').toBe(true);
+
+  // Un mot refusé juste après : son message s'affiche en entier, et le précédent reste lu.
+  await cell(other, 0, 0).click();
+  await other.keyboard.press((await rackLetters(other))[0]);
+  await other.locator('[data-action="play"]').click();
+  const error = other.locator('#toasts .toast--error');
+  await expect(error).toBeVisible();
+  expect(await fits(error), 'erreur en entier à 320 px').toBe(true);
+  expect(await exposedToScreenReaders(other, '#toasts .toast--error'), 'erreur lue').toBe(true);
+  expect(await exposedToScreenReaders(other, '#toasts .toast:first-child'), 'notification précédente toujours lue').toBe(true);
+});
+
 test('règles : la boîte s’ouvre en haut, avec « Fermer » visible', async ({ openRoom }, testInfo) => {
   const { host } = await openRoom();
   const page = host.page;
@@ -616,7 +654,7 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       for (const name of [
         'focus', 'paper', 'panel', 'panel-soft', 'ocre', 'cadre', 'enamel', 'buis', 'blank-ink', 'toast-success',
         'toast-danger', 'success', 'tab-line', 'cursor-dark', 'chalk', 'field-line', 'enamel-cell', 'enamel-deep',
-        'garance',
+        'garance', 'muted', 'pip-edge',
       ]) {
         result[name] = token(`var(--${name})`);
       }
@@ -626,6 +664,10 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       probe.remove();
       return result;
     });
+    // Ligne du joueur qui a la main : 16 % d'ocre sur la carte (color-mix, recalculé ici).
+    const rgb = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const over = (fg, bg, t) => `rgb(${rgb(fg).map((v, i) => Math.round(v * t + rgb(bg)[i] * (1 - t))).join(', ')})`;
+    const currentRow = over(colors.ocre, colors.panel, 0.16);
     const text = {
       'lettre ×2': colors.labels.LD,
       'lettre ×3': colors.labels.LT,
@@ -638,6 +680,8 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'notification de coup': [colors.chalk, colors.enamel],
       '7 lettres dans les coups': [colors.success, colors.panel],
       'total de l’aperçu': [colors.white, colors['toast-success']],
+      'lettres restantes (nombre)': [colors.muted, colors.panel],
+      'lettres restantes, joueur qui a la main': [colors.muted, currentRow],
     };
     const indicators = {
       'focus sur la page': [colors.focus, colors.paper],
@@ -654,6 +698,8 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'bord des champs sur carte': [colors['field-line'], colors.panel],
       'bord des champs sur fond doux': [colors['field-line'], colors['panel-soft']],
       'bord des champs sur fond de page': [colors['field-line'], colors.paper],
+      'réglette des lettres restantes': [colors['pip-edge'], colors.panel],
+      'réglette, joueur qui a la main': [colors['pip-edge'], currentRow],
     };
     for (const [name, [fg, bg]] of Object.entries(text)) {
       expect(contrast(fg, bg), `${name} (${scheme})`).toBeGreaterThanOrEqual(4.5);

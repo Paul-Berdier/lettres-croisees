@@ -44,6 +44,8 @@ const BOARD_HELP =
   'Flèches pour choisir une case, lettres pour écrire, Espace pour changer de sens, Entrée pour jouer, Échap pour tout reprendre.';
 
 const KEYBOARD_HINT = 'Au clavier : allez sur le plateau avec Tab, choisissez une case avec les flèches, puis tapez votre mot.';
+/** La même aide, en court sous le chevalet (trois lignes au plus dans la colonne de droite). */
+const KEYBOARD_HINT_SHORT = 'Au clavier : Tab, les flèches, puis tapez votre mot.';
 
 const TABS = [
   ['history', 'Coups'],
@@ -106,6 +108,9 @@ const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
  */
 const phoneLayout = matchMedia('(max-width: 640px)');
 
+/** Grand écran (même seuil que style.css) : le bandeau du joueur est dans la colonne de droite. */
+const wideLayout = matchMedia('(min-width: 901px)');
+
 // ---------- Outils ----------
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -156,19 +161,24 @@ const letterValue = (letter) => state.config.letters[letter]?.value ?? 0;
  * Notification passagère. Avec `onClick`, c'est un bouton (seul cas cliquable : un message de
  * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher. `suffix`
  * (« À vous de jouer. ») suit le texte dans son propre élément : il est toujours lu, mais le
- * téléphone ne l'affiche pas, la ligne du tour le dit déjà.
+ * téléphone ne l'affiche pas, la ligne du tour le dit déjà. `more` : une dernière phrase,
+ * affichée partout (une lettre préparée revenue au chevalet). `text` est une chaîne, ou une
+ * liste de morceaux : une chaîne, ou { shown, spoken } (affiché d'une façon, lu d'une autre).
  */
-function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix } = {}) {
+function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix, more } = {}) {
   const box = $('#toasts');
   const el = document.createElement(onClick ? 'button' : 'div');
   el.className = `toast toast--${kind}`;
-  el.textContent = text || suffix?.trim() || '';
-  if (suffix && text) {
+  const parts = [text].flat().filter(Boolean);
+  if (parts.length) appendParts(el, parts);
+  else el.textContent = suffix?.trim() || '';
+  if (suffix && parts.length) {
     const turn = document.createElement('span');
     turn.className = 'toast__turn';
     turn.textContent = suffix;
     el.append(turn);
   }
+  if (more) el.append(el.textContent ? ` ${more}` : more);
   if (onClick) {
     el.type = 'button';
     if (action) {
@@ -194,23 +204,95 @@ function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix } = {})
   return el;
 }
 
+/** Morceaux de texte d'une notification ; { shown, spoken } : l'un à l'écran, l'autre lu. */
+function appendParts(el, parts) {
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      el.append(part);
+      continue;
+    }
+    const shown = document.createElement('span');
+    shown.setAttribute('aria-hidden', 'true');
+    shown.textContent = part.shown;
+    const spoken = document.createElement('span');
+    spoken.className = 'sr-only';
+    spoken.textContent = part.spoken;
+    el.append(shown, spoken);
+  }
+}
+
 /**
- * Partie sur téléphone et tablette : la notification ne cache ni le plateau ni le bandeau du
- * joueur. Elle se pose sous le bandeau s'il reste la place en bas de l'écran, sinon juste
- * au-dessus (--toast-bottom, lu par style.css). Mesuré à chaque notification : le bandeau n'est
- * collé au bas de l'écran que si la page dépasse.
+ * Le texte d'une notification avec le nom de l'ordinateur en court à l'écran (« Ordi ·
+ * facile », comme sur les pastilles et la carte des scores) et en entier pour les lecteurs
+ * d'écran : le message tient sur une ligne de plus petit téléphone.
  */
-function placeToasts(box, el) {
-  const dock = box.parentElement === document.body ? $('#app .game__dock') : null;
-  if (!dock) {
+function withShortBots(text) {
+  const names = (state.room?.players ?? []).filter((p) => p.bot && botShort(p.name) !== p.name).map((p) => p.name);
+  if (!text || !names.length) return text;
+  const pattern = new RegExp(`(${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+  return text
+    .split(pattern)
+    .filter(Boolean)
+    .map((piece) => (names.includes(piece) ? { shown: botShort(piece), spoken: piece } : piece));
+}
+
+/**
+ * Partie : la notification ne cache ni le plateau, ni le bandeau du joueur, ni le champ de la
+ * discussion (--toast-bottom, lu par style.css). Mesuré à chaque notification, et à chaque
+ * rendu tant qu'il y en a une (un onglet ouvert, un bandeau qui change de hauteur).
+ * - Grand écran : au bas de la colonne de droite, au-dessus du champ de la discussion s'il est
+ *   à l'écran.
+ * - Téléphone et tablette : sous le bandeau s'il reste la place en bas de l'écran (le bandeau
+ *   n'y est collé que si la page dépasse), sinon entre le plateau et le bandeau s'il y a la
+ *   place, sinon sur la ligne de l'aperçu, entre le chevalet et les actions, si elle y tient.
+ *   En dernier recours (message de trois lignes sur le plus petit téléphone), juste au-dessus
+ *   du bandeau, sur le bas du plateau.
+ */
+function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toast:last-child')) {
+  if (!box) return;
+  delete box.dataset.over;
+  delete box.dataset.single;
+  const inGame = box.parentElement === document.body && el && $('#app .game');
+  if (!inGame) {
     box.style.removeProperty('--toast-bottom');
     return;
   }
+  const set = (offset) => box.style.setProperty('--toast-bottom', `${Math.round(offset)}px`);
+  if (wideLayout.matches) {
+    const form = $('#app .game__tabs .chat__form');
+    const formTop = form?.getClientRects().length ? form.getBoundingClientRect().top : Infinity;
+    const offset = formTop < innerHeight ? innerHeight - formTop + 8 : 16;
+    set(offset);
+    // Plusieurs notifications qui monteraient jusqu'au bandeau : seule la plus récente reste à
+    // l'écran (les autres restent lues, voir style.css).
+    const dock = $('#app .game__dock')?.getBoundingClientRect();
+    const shown = [...box.querySelectorAll(':scope > .toast:not(.toast--leaving)')];
+    const stack = shown.reduce((sum, toastEl) => sum + toastEl.getBoundingClientRect().height, 0) + 8 * (shown.length - 1);
+    if (dock && shown.length > 1 && innerHeight - offset - stack < dock.bottom + 8) box.dataset.single = '';
+    return;
+  }
+  const dock = $('#app .game__dock');
+  if (!dock) return;
   const { top, bottom } = dock.getBoundingClientRect();
-  const room = el.getBoundingClientRect().height + 12;
-  let offset = 6;
-  if (innerHeight - bottom < room && top > 0) offset = innerHeight - top + 6;
-  box.style.setProperty('--toast-bottom', `${Math.round(offset)}px`);
+  const height = el.getBoundingClientRect().height;
+  const room = height + 12;
+  if (innerHeight - bottom >= room || top <= 0) {
+    set(6);
+    return;
+  }
+  const above = () => set(innerHeight - top + 6);
+  const board = $('#board')?.getBoundingClientRect();
+  if (!board || top - board.bottom >= room - 6) return above();
+  // Sur l'aperçu, centrée sur sa ligne, sans toucher le chevalet ni les actions.
+  const preview = $('#app .dock__preview')?.getBoundingClientRect();
+  const rack = $('#rack')?.getBoundingClientRect();
+  const actions = $('#app .actions')?.getBoundingClientRect();
+  if (!preview?.height || !rack || !actions || actions.top - rack.bottom < height + 2) return above();
+  const middle = (Math.max(rack.bottom, preview.top) + Math.min(actions.top, preview.bottom)) / 2;
+  const center = Math.min(actions.top - 1 - height / 2, Math.max(rack.bottom + 1 + height / 2, middle));
+  set(innerHeight - center - height / 2);
+  // L'aperçu s'efface le temps de la notification (style.css) : pas de texte qui dépasse.
+  box.dataset.over = 'preview';
 }
 
 /**
@@ -421,22 +503,21 @@ function onState(view) {
   const live = Boolean(previous) && !state.resuming && motion.isOn();
   if (live) planMotion(view, previous, feedback, { startedNow, endedNow });
 
-  // Le coup adverse et « À vous de jouer » tiennent dans une seule notification : le texte
-  // lu reste « Bob joue MOT : 12 points. À vous de jouer. ».
-  const lines = feedback.entries.map(describeEntry);
-  if (turnBack && !lines.length) lines.push('');
-  lines.forEach((line, i) => {
-    const last = i === lines.length - 1;
-    toast(line, 'info', 3600, turnBack && last ? { suffix: ' À vous de jouer.' } : {});
-  });
-  if (feedback.takenIds.length) {
-    toast(
-      feedback.takenIds.length > 1
-        ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
-        : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.',
-      'info',
-      5000,
-    );
+  // Tout ce qu'apporte un état tient dans une seule notification : les coups joués, « À vous
+  // de jouer » et les lettres préparées revenues au chevalet. Le texte lu reste « Bob joue
+  // MOT : 12 points. À vous de jouer. » ; sur téléphone, où une seule notification est à
+  // l'écran, rien n'est caché par la suivante.
+  const lines = feedback.entries.map(describeEntry).filter(Boolean);
+  const taken = feedback.takenIds.length
+    ? feedback.takenIds.length > 1
+      ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
+      : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.'
+    : '';
+  if (lines.length || turnBack || taken) {
+    toast(withShortBots(lines.join(' ')), 'info', taken || lines.length > 1 ? 5000 : 3600, {
+      suffix: turnBack ? ' À vous de jouer.' : '',
+      more: taken,
+    });
   }
 
   if (launchedNow) notifyTurn('start');
@@ -661,6 +742,8 @@ function render() {
   motion.flush();
   renderBanner();
   updateTimer();
+  // Un onglet ouvert ou un bandeau qui change de hauteur : la notification reste à l'écart.
+  if ($('#toasts')?.childElementCount) placeToasts();
 }
 
 function renderView() {
@@ -1568,7 +1651,7 @@ function previewView(g, canAct) {
     if (isMyTurn()) {
       hint = coarsePointer()
         ? 'Touchez une case puis vos lettres dans l’ordre, ou glissez-les sur le plateau.'
-        : `Glissez vos lettres sur le plateau, ou cliquez sur une case puis sur vos lettres.<span class="kbd-hint"> ${KEYBOARD_HINT}</span>`;
+        : `Glissez vos lettres sur le plateau, ou cliquez sur une case puis sur vos lettres.<span class="kbd-hint"> ${KEYBOARD_HINT_SHORT}</span>`;
     }
     return `<p class="preview">${hint}</p>`;
   }
@@ -1723,8 +1806,10 @@ function scoresView(room, g) {
         : `<span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>`;
       // L'ordinateur s'affiche en court (« Ordi · facile »), mais son nom entier est lu.
       const name = bot ? `<span aria-hidden="true">${esc(botShort(p.name))}</span><span class="sr-only">${esc(p.name)}</span>` : esc(p.name);
-      // Lettres sur le chevalet : une réglette de petits jetons, un par lettre.
-      const pips = `<span class="pips" aria-hidden="true">${'<i></i>'.repeat(Math.max(0, p.rackCount))}</span>`;
+      // Lettres sur le chevalet : une réglette de petits jetons, un par lettre, et leur nombre
+      // (lisible d'un coup d'œil en fin de partie, quand il compte).
+      const count = Math.max(0, p.rackCount);
+      const pips = `<span class="pips">${'<i></i>'.repeat(count)}</span><span class="carnet__count">${count}</span>`;
       return `<li class="${classes}" data-player-id="${esc(p.id)}">
         ${dot}
         <span class="carnet__name">${name}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
@@ -1940,7 +2025,8 @@ function highlightsView(g, { perPlayer, topMove, longestWord }) {
     .sort((a, b) => perPlayer[b.id].bingos - perPlayer[a.id].bingos)
     .map((p) => `${p.name} ×${perPlayer[p.id].bingos}`);
   if (bingos.length) lines.push(esc(`7 lettres : ${bingos.join(', ')}`));
-  if (longestWord) lines.push(esc(`Mot le plus long : ${longestWord.word} (${playerName(longestWord.playerId)})`));
+  // En petits jetons, comme le meilleur coup : le même mot s'y lit de la même façon.
+  if (longestWord) lines.push(`${esc('Mot le plus long : ')}${miniWord(longestWord.word)}${esc(` (${playerName(longestWord.playerId)})`)}`);
   if (!lines.length) return '';
   return `<section class="highlights" aria-labelledby="highlights-title">
       <h3 id="highlights-title">Faits marquants</h3>
