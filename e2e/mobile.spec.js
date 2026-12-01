@@ -439,24 +439,24 @@ test('téléphone : une lettre préparée sur une case que l’adversaire prend 
   await expect(cell(other, 7, 7).locator('.tile--pending')).toBeVisible();
 
   await playTwoLetters(me);
-  await expect(other.locator('#toasts')).toContainText(
-    'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.',
-  );
+  await expect(other.locator('#toasts')).toContainText('Case prise : la lettre est revenue sur votre chevalet.');
   await expect(other.locator('.tile--pending')).toHaveCount(0);
   await expect(other.locator('.tile--rack')).toHaveCount(7);
 });
 
-test('case prise : la notification de deux ou trois lignes ne cache ni le plateau, ni le chevalet, ni les actions', async ({ openRoom }) => {
+test('case prise : la notification d’un coup aux noms longs ne cache ni le plateau, ni le chevalet, ni les actions', async ({ openRoom }) => {
   test.setTimeout(45_000);
-  // Tablette en hauteur (deux lignes sur la ligne de l'aperçu ou sous le bandeau), téléphone de
-  // 375 px (trois lignes : en lettres plus petites, elles passent sur deux).
+  // Des noms longs, pour un message long : « Marie-Christine joue AB : 14 points. Case prise :
+  // … ». Tablette en hauteur : une ou deux lignes, sur la ligne de l'aperçu ou sous le bandeau.
+  // Téléphone de 375 px : deux lignes sur l'aperçu (police du jeu), ou trois qui passent sur
+  // deux en lettres plus petites, sous le bandeau (police de repli large, celle de la CI).
   for (const [width, height] of [
     [768, 1024],
     [820, 1180],
     [375, 667],
   ]) {
     const label = `${width}×${height}`;
-    const { host, guest } = await openRoom();
+    const { host, guest } = await openRoom({ hostName: 'Marie-Christine', guestName: 'Jean-Christophe' });
     const pages = [host.page, guest.page];
     const me = await currentPage(pages);
     const other = otherOf(pages, me);
@@ -467,7 +467,7 @@ test('case prise : la notification de deux ou trois lignes ne cache ni le platea
     await expect(cell(other, 7, 7).locator('.tile--pending')).toBeVisible();
     await playTwoLetters(me);
 
-    const toast = other.locator('#toasts .toast', { hasText: 'a été prise' });
+    const toast = other.locator('#toasts .toast', { hasText: 'Case prise' });
     await expect(toast).toBeVisible();
     // Sa place finale, une fois son arrivée jouée.
     await expect.poll(() => toast.evaluate((el) => el.getAnimations().length)).toBe(0);
@@ -698,9 +698,11 @@ test('alertes : son, notification, titre et icône quand la main revient sur un 
   expect(shown.body).toMatch(new RegExp(`joue [A-Z]+ : \\d+ points?\\. · Salon ${code}$`));
   expect((await alerts(other)).notes).toBe(2);
 
-  // Onglet caché : le titre alterne, l'icône porte un point.
-  await expect.poll(() => other.title(), { timeout: 3_000 }).toBe('• À vous de jouer');
-  await expect.poll(() => other.title(), { timeout: 3_000 }).toBe('(À vous) Lettres croisées');
+  // Onglet caché : le titre alterne, l'icône porte un point. Lu toutes les 100 ms : au rythme
+  // par défaut (une lecture par seconde, comme le titre), chaque lecture peut tomber sur le
+  // même titre pendant 3 s.
+  await expect.poll(() => other.title(), { timeout: 3_000, intervals: [100] }).toBe('• À vous de jouer');
+  await expect.poll(() => other.title(), { timeout: 3_000, intervals: [100] }).toBe('(À vous) Lettres croisées');
   await expect(other.locator('#favicon')).toHaveAttribute('href', '/favicon-turn.svg');
 
   // Retour sur l'onglet : titre et icône habituels.

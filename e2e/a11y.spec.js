@@ -371,7 +371,7 @@ test('notifications : tout est lu et rien n’est coupé, même à 320 px et mas
   const toasts = other.locator('#toasts .toast');
   await expect(toasts).toHaveCount(1);
   await expect(toasts).toHaveText(
-    /joue [A-Z]+ : \d+ points?\. À vous de jouer\. Une case de votre coup a été prise : la lettre est revenue sur votre chevalet\.$/,
+    /joue [A-Z]+ : \d+ points?\. À vous de jouer\. Case prise : la lettre est revenue sur votre chevalet\.$/,
   );
   expect(await exposedToScreenReaders(other, '#toasts .toast'), 'coup adverse lu').toBe(true);
   const fits = (locator) => locator.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);

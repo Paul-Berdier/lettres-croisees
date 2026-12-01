@@ -67,8 +67,11 @@
 
   --font-ui: 'Barlow', 'Segoe UI', system-ui, sans-serif;
   /* Sans Barlow (polices Google bloquées), une police étroite plutôt qu'une large : les codes
-     des cases (« M×3 ») et les titres gardent leur place. */
-  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Liberation Sans Narrow', 'Roboto Condensed', 'DejaVu Sans Condensed', 'Segoe UI', sans-serif;
+     des cases (« M×3 ») et les titres gardent leur place. Sous Linux, sans police étroite,
+     Liberation Sans (la largeur d'Arial) plutôt que la police générale du navigateur, qui peut
+     être DejaVu Sans. Pas de « DejaVu Sans Condensed » : malgré son nom, elle est plus large
+     qu'Arial en gras, et « M×2 » sortait de sa case. */
+  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Liberation Sans Narrow', 'Roboto Condensed', 'Liberation Sans', 'Segoe UI', sans-serif;
 
   --r-s: 4px;
   --r-m: 8px;

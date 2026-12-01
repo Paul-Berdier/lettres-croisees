@@ -7,16 +7,17 @@ import { test as base, expect } from '@playwright/test';
 // E2E_FONT=Verdana remplace la police du texte (Barlow, puis Segoe UI) pour reproduire la CI
 // sous Windows : Verdana a à peu près la largeur de DejaVu Sans (en gras, DejaVu est jusqu'à
 // 2 % plus large) : un test qui échoue avec elle risque d'échouer aussi en CI. La police
-// des titres (Barlow Condensed) retombe sur Arial Narrow, étroite comme celle de la CI.
+// des titres (Barlow Condensed) prend alors Arial : la CI n'a aucune des polices étroites de la
+// pile et prend Liberation Sans, de mêmes largeurs qu'Arial, plus large que l'Arial Narrow de
+// Windows.
 const FONT_HOSTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
 const forcedFont = process.env.E2E_FONT?.trim();
+const faces = (family, font) => [
+  `@font-face { font-family: '${family}'; font-weight: 100 500; src: local('${font}'); }`,
+  `@font-face { font-family: '${family}'; font-weight: 600 900; src: local('${font} Bold'); }`,
+];
 const FONT_CSS = forcedFont
-  ? ['Barlow', 'Segoe UI']
-      .flatMap((family) => [
-        `@font-face { font-family: '${family}'; font-weight: 100 500; src: local('${forcedFont}'); }`,
-        `@font-face { font-family: '${family}'; font-weight: 600 900; src: local('${forcedFont} Bold'); }`,
-      ])
-      .join('\n')
+  ? [...faces('Barlow', forcedFont), ...faces('Segoe UI', forcedFont), ...faces('Barlow Condensed', 'Arial')].join('\n')
   : '';
 
 /** Sert la feuille des polices (vide, ou la police imposée par E2E_FONT) sans Internet. */

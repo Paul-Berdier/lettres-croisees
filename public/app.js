@@ -247,10 +247,10 @@ function withShortBots(text) {
  * - Téléphone et tablette : sous le bandeau s'il reste la place en bas de l'écran (le bandeau
  *   n'y est collé que si la page dépasse), sinon entre le plateau et le bandeau s'il y a la
  *   place, sinon sur la ligne de l'aperçu, entre le chevalet et les actions, si elle y tient.
- *   Un message qui ne tient nulle part (trois lignes : un coup et une case prise, en 375 px)
- *   essaie encore en lettres plus petites (data-tight sur elle, voir style.css) : deux lignes,
- *   sous le bandeau ou sur l'aperçu. En dernier recours (le même message en 320 px), juste au-dessus
- *   du bandeau, sur le bas du plateau.
+ *   Un message qui ne tient nulle part (trois lignes : un long coup et une case prise, en
+ *   375 px) essaie encore en lettres plus petites (data-tight sur elle, voir style.css) : deux
+ *   lignes, sous le bandeau ou sur l'aperçu. En dernier recours (le même message en 320 px, ou
+ *   un nom et un mot très longs), juste au-dessus du bandeau, sur le bas du plateau.
  */
 function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toast:last-child')) {
   if (!box) return;
@@ -523,10 +523,14 @@ function onState(view) {
   // MOT : 12 points. À vous de jouer. » ; sur téléphone, où une seule notification est à
   // l'écran, rien n'est caché par la suivante.
   const lines = feedback.entries.map(describeEntry).filter(Boolean);
-  const taken = feedback.takenIds.length
-    ? feedback.takenIds.length > 1
-      ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
-      : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.'
+  // Court : après le coup, le message tient en deux lignes sur un téléphone de 375 px avec un nom
+  // et un mot de longueur courante (la phrase d'avant en prenait trois et recouvrait le bas du
+  // plateau). Seules les lettres des cases prises reviennent : le pluriel dit combien.
+  const takenCount = feedback.takenIds.length;
+  const taken = takenCount
+    ? takenCount > 1
+      ? `Cases prises : ${takenCount} lettres sont revenues sur votre chevalet.`
+      : 'Case prise : la lettre est revenue sur votre chevalet.'
     : '';
   if (lines.length || turnBack || taken) {
     toast(withShortBots(lines.join(' ')), 'info', taken || lines.length > 1 ? 5000 : 3600, {
