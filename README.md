@@ -24,6 +24,7 @@ partage le code ou le lien d'invitation.
 - Aperçu des mots formés et du score avant de jouer.
 - Glisser-déposer, toucher une lettre puis une case, ou saisie au clavier
   (clic sur une case, frappe du mot, `Espace` change le sens, `Entrée` joue, `Échap` reprend tout).
+  Un deuxième toucher sur la case du curseur écrit vers le bas, un troisième enlève le curseur.
 - Chronomètre par tour optionnel (1 à 10 minutes), passe du tour d'un joueur hors ligne.
 - Reprise de la partie après rechargement de la page, coupure réseau ou redémarrage du serveur.
 - Discussion, historique des coups, lettres restantes.

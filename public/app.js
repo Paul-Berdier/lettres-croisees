@@ -2,6 +2,7 @@
 // Lettres croisées : interface du jeu (sans framework).
 
 import { rankPlayers, gameHighlights } from './ranking.js';
+import * as motion from './motion.js';
 
 const SESSION_KEY = 'lc:session';
 const PLACES_KEY = 'lc:places';
@@ -43,6 +44,8 @@ const BOARD_HELP =
   'Flèches pour choisir une case, lettres pour écrire, Espace pour changer de sens, Entrée pour jouer, Échap pour tout reprendre.';
 
 const KEYBOARD_HINT = 'Au clavier : allez sur le plateau avec Tab, choisissez une case avec les flèches, puis tapez votre mot.';
+/** La même aide, en court sous le chevalet (trois lignes au plus dans la colonne de droite). */
+const KEYBOARD_HINT_SHORT = 'Au clavier : Tab, les flèches, puis tapez votre mot.';
 
 const TABS = [
   ['history', 'Coups'],
@@ -71,7 +74,6 @@ const state = {
   lastChatId: undefined,
   lastHistoryN: null,
   endDismissed: false,
-  freshCells: new Set(),
   /** Le serveur a annoncé un redémarrage (« serveur:arret ») : la reprise suivra. */
   restarting: false,
   /** Reprise automatique refusée pour de bon : { code } du salon perdu, affiché à l'accueil. */
@@ -105,6 +107,9 @@ const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
  * trop étroite, pour le bas de la page (et le menu « ⋯ »). Un seul bouton existe à la fois.
  */
 const phoneLayout = matchMedia('(max-width: 640px)');
+
+/** Grand écran (même seuil que style.css) : le bandeau du joueur est dans la colonne de droite. */
+const wideLayout = matchMedia('(min-width: 901px)');
 
 // ---------- Outils ----------
 
@@ -154,13 +159,26 @@ const letterValue = (letter) => state.config.letters[letter]?.value ?? 0;
 
 /**
  * Notification passagère. Avec `onClick`, c'est un bouton (seul cas cliquable : un message de
- * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher.
+ * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher. `suffix`
+ * (« À vous de jouer. ») suit le texte dans son propre élément : il est toujours lu, mais le
+ * téléphone ne l'affiche pas, la ligne du tour le dit déjà. `more` : une dernière phrase,
+ * affichée partout (une lettre préparée revenue au chevalet). `text` est une chaîne, ou une
+ * liste de morceaux : une chaîne, ou { shown, spoken } (affiché d'une façon, lu d'une autre).
  */
-function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
+function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix, more } = {}) {
   const box = $('#toasts');
   const el = document.createElement(onClick ? 'button' : 'div');
   el.className = `toast toast--${kind}`;
-  el.textContent = text;
+  const parts = [text].flat().filter(Boolean);
+  if (parts.length) appendParts(el, parts);
+  else el.textContent = suffix?.trim() || '';
+  if (suffix && parts.length) {
+    const turn = document.createElement('span');
+    turn.className = 'toast__turn';
+    turn.textContent = suffix;
+    el.append(turn);
+  }
+  if (more) el.append(el.textContent ? ` ${more}` : more);
   if (onClick) {
     el.type = 'button';
     if (action) {
@@ -175,23 +193,134 @@ function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
     });
   }
   box.append(el);
-  while (box.children.length > 3) box.firstElementChild.remove();
-  setTimeout(() => el.remove(), ms);
+  // Trois au plus : les plus anciennes s'en vont (celles qui partent déjà ne comptent plus).
+  const shown = [...box.querySelectorAll(':scope > .toast:not(.toast--leaving)')];
+  for (const old of shown.slice(0, -3)) motion.leaveToast(old);
+  placeToasts(box, el);
+  // Animée par le script, pas par CSS : déplacée dans une boîte de dialogue et revenue (voir
+  // placeFeedback), elle ne rejoue pas son arrivée.
+  motion.enterToast(el);
+  setTimeout(() => motion.leaveToast(el), ms);
   return el;
 }
 
+/** Morceaux de texte d'une notification ; { shown, spoken } : l'un à l'écran, l'autre lu. */
+function appendParts(el, parts) {
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      el.append(part);
+      continue;
+    }
+    const shown = document.createElement('span');
+    shown.setAttribute('aria-hidden', 'true');
+    shown.textContent = part.shown;
+    const spoken = document.createElement('span');
+    spoken.className = 'sr-only';
+    spoken.textContent = part.spoken;
+    el.append(shown, spoken);
+  }
+}
+
+/**
+ * Le texte d'une notification avec le nom de l'ordinateur en court à l'écran (« Ordi ·
+ * facile », comme sur les pastilles et la carte des scores) et en entier pour les lecteurs
+ * d'écran : le message tient sur une ligne de plus petit téléphone.
+ */
+function withShortBots(text) {
+  const names = (state.room?.players ?? []).filter((p) => p.bot && botShort(p.name) !== p.name).map((p) => p.name);
+  if (!text || !names.length) return text;
+  const pattern = new RegExp(`(${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+  return text
+    .split(pattern)
+    .filter(Boolean)
+    .map((piece) => (names.includes(piece) ? { shown: botShort(piece), spoken: piece } : piece));
+}
+
+/**
+ * Partie : la notification ne cache ni le plateau, ni le bandeau du joueur, ni le champ de la
+ * discussion (--toast-bottom, lu par style.css). Mesuré à chaque notification, et à chaque
+ * rendu tant qu'il y en a une (un onglet ouvert, un bandeau qui change de hauteur).
+ * - Grand écran : au bas de la colonne de droite, au-dessus du champ de la discussion s'il est
+ *   à l'écran.
+ * - Téléphone et tablette : sous le bandeau s'il reste la place en bas de l'écran (le bandeau
+ *   n'y est collé que si la page dépasse), sinon entre le plateau et le bandeau s'il y a la
+ *   place, sinon sur la ligne de l'aperçu, entre le chevalet et les actions, si elle y tient.
+ *   Un message qui ne tient nulle part (trois lignes : un coup et une case prise, en 375 px)
+ *   essaie encore en lettres plus petites (data-tight sur elle, voir style.css) : deux lignes,
+ *   sous le bandeau ou sur l'aperçu. En dernier recours (le même message en 320 px), juste au-dessus
+ *   du bandeau, sur le bas du plateau.
+ */
+function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toast:last-child')) {
+  if (!box) return;
+  delete box.dataset.over;
+  delete box.dataset.single;
+  if (el) delete el.dataset.tight;
+  const inGame = box.parentElement === document.body && el && $('#app .game');
+  if (!inGame) {
+    box.style.removeProperty('--toast-bottom');
+    return;
+  }
+  const set = (offset) => box.style.setProperty('--toast-bottom', `${Math.round(offset)}px`);
+  if (wideLayout.matches) {
+    const form = $('#app .game__tabs .chat__form');
+    const formTop = form?.getClientRects().length ? form.getBoundingClientRect().top : Infinity;
+    const offset = formTop < innerHeight ? innerHeight - formTop + 8 : 16;
+    set(offset);
+    // Plusieurs notifications qui monteraient jusqu'au bandeau : seule la plus récente reste à
+    // l'écran (les autres restent lues, voir style.css).
+    const dock = $('#app .game__dock')?.getBoundingClientRect();
+    const shown = [...box.querySelectorAll(':scope > .toast:not(.toast--leaving)')];
+    const stack = shown.reduce((sum, toastEl) => sum + toastEl.getBoundingClientRect().height, 0) + 8 * (shown.length - 1);
+    if (dock && shown.length > 1 && innerHeight - offset - stack < dock.bottom + 8) box.dataset.single = '';
+    return;
+  }
+  const dock = $('#app .game__dock');
+  if (!dock) return;
+  const { top, bottom } = dock.getBoundingClientRect();
+  const above = () => set(innerHeight - top + 6);
+  const board = $('#board')?.getBoundingClientRect();
+  const preview = $('#app .dock__preview')?.getBoundingClientRect();
+  const rack = $('#rack')?.getBoundingClientRect();
+  const actions = $('#app .actions')?.getBoundingClientRect();
+  // La place d'une notification de cette hauteur, ou null si elle n'en a aucune hors du plateau.
+  const spot = (height) => {
+    if (innerHeight - bottom >= height + 12 || top <= 0) return () => set(6);
+    if (!board || top - board.bottom >= height + 6) return above;
+    // Sur l'aperçu, centrée sur sa ligne, sans toucher le chevalet ni les actions.
+    if (!preview?.height || !rack || !actions || actions.top - rack.bottom < height + 2) return null;
+    return () => {
+      const middle = (Math.max(rack.bottom, preview.top) + Math.min(actions.top, preview.bottom)) / 2;
+      const center = Math.min(actions.top - 1 - height / 2, Math.max(rack.bottom + 1 + height / 2, middle));
+      set(innerHeight - center - height / 2);
+      // L'aperçu s'efface le temps de la notification (style.css) : pas de texte qui dépasse.
+      box.dataset.over = 'preview';
+    };
+  };
+  let place = spot(el.getBoundingClientRect().height);
+  if (!place) {
+    el.dataset.tight = '';
+    place = spot(el.getBoundingClientRect().height);
+    if (!place) delete el.dataset.tight;
+  }
+  (place ?? above)();
+}
+
+/**
+ * Demande au serveur. Les échecs propres au client (onglet remplacé, connexion perdue, délai
+ * dépassé) portent `local: true` : seul un refus du serveur dit quelque chose du coup lui-même.
+ */
 function send(event, payload = {}) {
   return new Promise((resolve) => {
     if (state.kicked) {
-      resolve({ ok: false, error: 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.' });
+      resolve({ ok: false, local: true, error: 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.' });
       return;
     }
     if (!socket?.connected) {
-      resolve({ ok: false, error: 'Connexion au serveur perdue, nouvelle tentative en cours.' });
+      resolve({ ok: false, local: true, error: 'Connexion au serveur perdue, nouvelle tentative en cours.' });
       return;
     }
     socket.timeout(10000).emit(event, payload, (err, res) => {
-      resolve(err ? { ok: false, error: 'Le serveur ne répond pas. Réessayez.' } : res);
+      resolve(err ? { ok: false, local: true, error: 'Le serveur ne répond pas. Réessayez.' } : res);
     });
   });
 }
@@ -260,6 +389,8 @@ function forgetPlace(code) {
  * on réessaie quelques fois, puis à chaque reconnexion.
  */
 async function resume(code, token, { auto = false } = {}) {
+  // La place reprise s'affiche telle quelle : aucun mouvement avant la fin du premier rendu.
+  motion.hold();
   clearTimeout(resumeRetryTimer);
   resumeRetryTimer = null;
   state.resuming = true;
@@ -301,6 +432,8 @@ async function resume(code, token, { auto = false } = {}) {
   }
   // Sinon la connexion est tombée : l'événement « connect » relancera la reprise.
   render();
+  // Connexion retombée pendant la reprise : les mouvements attendent la prochaine.
+  if (socket?.connected) motion.release();
 }
 
 const lostRoomText = (code) =>
@@ -371,21 +504,30 @@ function onState(view) {
   }
   state.lastChatId = lastChat?.id ?? null;
 
-  const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0 };
+  const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0, takenIds: [], move: null };
   const turnBack = !wasMyTurn && isMyTurn() && Boolean(previous?.game) && !startedNow;
 
-  // Le coup adverse et « À vous de jouer » tiennent dans une seule notification.
-  const lines = feedback.entries.map(describeEntry);
-  if (turnBack) lines.push(`${lines.pop() ?? ''} À vous de jouer.`.trim());
-  for (const line of lines) toast(line, 'info');
-  if (feedback.taken) {
-    toast(
-      feedback.taken > 1
-        ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
-        : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.',
-      'info',
-      5000,
-    );
+  // Mouvements : seulement pour un changement vu en direct. Pas au premier état, ni à la
+  // reprise d'une place (le serveur envoie l'état avant de répondre : state.resuming est encore
+  // vrai), ni tant que les mouvements sont suspendus (chargement, coupure).
+  const live = Boolean(previous) && !state.resuming && motion.isOn();
+  if (live) planMotion(view, previous, feedback, { startedNow, endedNow });
+
+  // Tout ce qu'apporte un état tient dans une seule notification : les coups joués, « À vous
+  // de jouer » et les lettres préparées revenues au chevalet. Le texte lu reste « Bob joue
+  // MOT : 12 points. À vous de jouer. » ; sur téléphone, où une seule notification est à
+  // l'écran, rien n'est caché par la suivante.
+  const lines = feedback.entries.map(describeEntry).filter(Boolean);
+  const taken = feedback.takenIds.length
+    ? feedback.takenIds.length > 1
+      ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
+      : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.'
+    : '';
+  if (lines.length || turnBack || taken) {
+    toast(withShortBots(lines.join(' ')), 'info', taken || lines.length > 1 ? 5000 : 3600, {
+      suffix: turnBack ? ' À vous de jouer.' : '',
+      more: taken,
+    });
   }
 
   if (launchedNow) notifyTurn('start');
@@ -401,7 +543,58 @@ function onState(view) {
   }
   // La fin de partie n'est pas annoncée à part : la boîte de résultats s'ouvre et prend le
   // focus, et les lecteurs d'écran lisent son titre et sa raison (aria-describedby).
-  if (state.freshCells.size) setTimeout(() => (state.freshCells = new Set()), 450);
+}
+
+/**
+ * Les mouvements d'un état reçu en direct, joués après le rendu (motion.afterRender) sur les
+ * nœuds à jour. Ils dépendent de ce qui vient de se passer (un coup, un score, la main qui
+ * passe, une arrivée), jamais du HTML : une discussion, un point de connexion, un onglet ou un
+ * changement de mise en page ne rejouent rien.
+ */
+function planMotion(view, previous, feedback, { startedNow, endedNow }) {
+  const g = view.game;
+  const before = previous.game;
+  const playing = g?.status === 'playing';
+  const { move } = feedback;
+  const own = Boolean(move) && move.playerId === view.you;
+
+  // Un coup posé (pas le dernier : la boîte de fin couvre le plateau).
+  if (playing && move?.type === 'play' && before?.status === 'playing') {
+    const cells = motion.readingOrder(g.lastMove);
+    // Le sien se pose (sans la cascade de l'adversaire), celui d'un autre arrive lettre à lettre.
+    motion.afterRender(() => (own ? motion.settleMove(cells) : motion.pose(cells)));
+    motion.afterRender(() => motion.flashWords(cells, state.config.premiums, { own }));
+    if (move.bingo) motion.afterRender(() => motion.burst(cells, { delay: own ? 0 : 160 }));
+  }
+
+  // Scores qui montent : le nombre compte jusqu'au nouveau total (le texte lu l'a déjà).
+  if (playing && before) {
+    const scores = new Map(before.players.map((p) => [p.id, p.score]));
+    const changes = g.players
+      .filter((p) => scores.has(p.id) && p.score > scores.get(p.id))
+      .map((p) => ({ id: p.id, from: scores.get(p.id), to: p.score }));
+    if (changes.length) motion.afterRender(() => motion.countScores(changes, { delay: own ? 0 : 80 }));
+  }
+
+  // La main passe (ou la partie commence) : le joueur qui doit jouer s'éclaire.
+  const turnChanged = playing && ((before?.status === 'playing' && before.currentPlayerId !== g.currentPlayerId) || startedNow);
+  if (turnChanged) {
+    const current = g.currentPlayerId;
+    const delay = move?.type === 'play' ? 120 : 0;
+    motion.afterRender(() => motion.glowTurn(current, { mine: current === view.you, delay }));
+  }
+
+  if (endedNow) motion.setEndReveal();
+
+  // Salon d'attente : chaque nouvel arrivant entre dans la liste (pas les départs).
+  if (previous.status === 'lobby' && view.status === 'lobby') {
+    const known = new Set(previous.players.map((p) => p.id));
+    const arrivals = view.players.filter((p) => !known.has(p.id)).map((p) => p.id);
+    if (arrivals.length) motion.afterRender(() => motion.arrive(arrivals));
+  }
+
+  // Lettres préparées dont la case vient d'être prise : elles rentrent au chevalet.
+  if (feedback.takenIds.length) motion.arm({ ids: feedback.takenIds });
 }
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -431,8 +624,10 @@ function openChat() {
 }
 
 /**
- * Met le coup en préparation d'accord avec l'état reçu. Renvoie les coups à annoncer et le
- * nombre de lettres préparées dont la case vient d'être prise par un adversaire.
+ * Met le coup en préparation d'accord avec l'état reçu. Renvoie les coups à annoncer
+ * (`entries`), les lettres préparées dont la case vient d'être prise par un adversaire
+ * (`takenIds`, et leur nombre `taken`), et le coup qui vient d'être joué (`move`) s'il est seul
+ * nouveau dans l'historique (sinon null : premier état, plusieurs coups d'un coup).
  */
 function syncGame(g, previousGame) {
   const rackIds = g.rack.map((t) => t.id);
@@ -441,7 +636,9 @@ function syncGame(g, previousGame) {
     ...rackIds.filter((id) => !state.rackOrder.includes(id)),
   ];
   const before = state.pending.length;
-  const taken = previousGame ? state.pending.filter((p) => rackIds.includes(p.tileId) && g.board[p.row][p.col]).length : 0;
+  const takenIds = previousGame
+    ? state.pending.filter((p) => rackIds.includes(p.tileId) && g.board[p.row][p.col]).map((p) => p.tileId)
+    : [];
   state.pending = state.pending.filter((p) => rackIds.includes(p.tileId) && !g.board[p.row][p.col]);
   state.typed = state.typed.filter((id) => state.pending.some((p) => p.tileId === id));
   if (!rackIds.includes(state.selectedTileId)) state.selectedTileId = null;
@@ -451,15 +648,9 @@ function syncGame(g, previousGame) {
   }
   if (state.cursor && g.board[state.cursor.row][state.cursor.col] && !previousGame) state.cursor = null;
 
-  state.freshCells = new Set();
-  if (previousGame) {
-    for (const { row, col } of g.lastMove) {
-      if (!previousGame.board[row][col]) state.freshCells.add(`${row},${col}`);
-    }
-  }
-
   const entries = [];
   const last = g.history.at(-1);
+  const move = previousGame && motion.isSingleNewMove(state.lastHistoryN, g.history) ? last : null;
   if (state.lastHistoryN === null) {
     state.lastHistoryN = last?.n ?? 0;
   } else if (last && last.n > state.lastHistoryN) {
@@ -472,7 +663,7 @@ function syncGame(g, previousGame) {
   if (state.pending.length !== before || (state.pending.length && previousGame?.turn !== g.turn)) {
     schedulePreview();
   }
-  return { entries, taken };
+  return { entries, taken: takenIds.length, takenIds, move };
 }
 
 const isMyTurnFor = (g) => g.status === 'playing' && g.currentPlayerId === me();
@@ -545,6 +736,8 @@ function render() {
     return;
   }
   rendering = true;
+  // Lettres déplacées par un geste : leur place avant le rendu, pour les y faire partir.
+  const before = motion.captureArmed();
   try {
     do {
       renderAgain = false;
@@ -554,8 +747,13 @@ function render() {
     rendering = false;
     focusOverride = null;
   }
+  // Le DOM est à jour : les lettres vont à leur nouvelle place, puis les effets de l'état reçu.
+  motion.moveTiles(before);
+  motion.flush();
   renderBanner();
   updateTimer();
+  // Un onglet ouvert ou un bandeau qui change de hauteur : la notification reste à l'écart.
+  if ($('#toasts')?.childElementCount) placeToasts();
 }
 
 function renderView() {
@@ -583,6 +781,8 @@ function renderView() {
     const changed = kind !== lastKind;
     app.innerHTML = html;
     lastKind = kind;
+    if (kind === 'game') observeDock(app.querySelector('.game__dock'));
+    else forgetDock();
     // Nouvelle vue (salon puis partie, par exemple) : elle s'affiche depuis le haut. Sinon, sur
     // téléphone, la partie s'ouvrirait au défilement du salon, le haut du plateau caché.
     if (changed) window.scrollTo(0, 0);
@@ -591,6 +791,35 @@ function renderView() {
   }
   syncBoardCursor();
   renderEnd(kind);
+}
+
+// Hauteur du bandeau du joueur (--dock-h, sur <html>) : la tablette en hauteur règle la taille
+// du plateau sur la place qui reste, et les notifications du téléphone se posent juste
+// au-dessus du bandeau. Réglée par CSSOM (les attributs style sont bloqués par la politique de
+// sécurité), et hors de #app : le rendu par régions n'en voit rien.
+
+let dockObserver = null;
+let dockHeight = null;
+
+function observeDock(el) {
+  if (!el || typeof ResizeObserver !== 'function') return;
+  dockObserver ??= new ResizeObserver((entries) => {
+    const entry = entries.at(-1);
+    const size = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+    const value = `${Math.ceil(size)}px`;
+    if (value === dockHeight) return;
+    dockHeight = value;
+    document.documentElement.style.setProperty('--dock-h', value);
+  });
+  dockObserver.disconnect();
+  dockObserver.observe(el);
+}
+
+function forgetDock() {
+  dockObserver?.disconnect();
+  if (dockHeight === null) return;
+  dockHeight = null;
+  document.documentElement.style.removeProperty('--dock-h');
 }
 
 function patchGame(app, regions) {
@@ -710,12 +939,17 @@ function focusQuietly(el) {
   }
 }
 
-/** L'élément focalisé a disparu : le plateau, sinon la première action, sinon le titre. */
+/**
+ * L'élément focalisé a disparu : le plateau, sinon la première action, sinon une lettre du
+ * chevalet, sinon le titre. En échange, le plateau ne sert à rien : « Annuler » d'abord.
+ */
 function focusFallback() {
   const app = $('#app');
+  const board = state.exchange ? null : app.querySelector('#board');
   const target =
-    app.querySelector('#board') ??
+    board ??
     [...app.querySelectorAll('.actions .btn')].find((btn) => !btn.disabled) ??
+    app.querySelector('.tile--rack') ??
     app.querySelector('h1[tabindex="-1"], h2[tabindex="-1"]');
   focusQuietly(target);
 }
@@ -796,11 +1030,15 @@ function announce(text) {
 
 let feedbackNodes = null;
 
-/** `leaving` : boîte dont le contenu va être réécrit, et qui ne doit donc rien garder. */
-function placeFeedback(leaving = null) {
+/**
+ * `leaving` : boîte dont le contenu va être réécrit, et qui ne doit donc rien garder.
+ * `opening` : boîte qui va s'ouvrir. Tout y entre avant showModal() : son premier style voit
+ * déjà une notification présente, et l'ouvre alors en fondu seul (voir .dialog, style.css).
+ */
+function placeFeedback(leaving = null, opening = null) {
   feedbackNodes ??= { banner: $('#banner'), toasts: $('#toasts'), status: $('#sr-status') };
   const { banner, toasts, status } = feedbackNodes;
-  const host = [$('#dialog'), $('#end-dialog')].find((dialog) => dialog?.open && dialog !== leaving);
+  const host = opening ?? [$('#dialog'), $('#end-dialog')].find((dialog) => dialog?.open && dialog !== leaving);
   // On ne déplace que ce qui n'est pas à sa place : une zone d'annonces déplacée est
   // recréée par les lecteurs d'écran.
   if (host) {
@@ -840,19 +1078,24 @@ function renderBanner() {
   if (banner.textContent !== text) banner.textContent = text;
 }
 
+/** La plaque du nom du jeu ; « 2 à 4 joueurs » est un ornement : le titre lu est le nom seul. */
 function plaque(small = false) {
   return `<span class="plaque ${small ? 'plaque--small' : ''}"><span class="plaque__inner">${
-    small ? '' : '<span class="plaque__top">2 à 4 joueurs</span>'
+    small ? '' : '<span class="plaque__top" aria-hidden="true">2 à 4 joueurs</span>'
   }<span class="plaque__name">Lettres croisées</span></span></span>`;
 }
 
-/** `noValue` : sans la valeur en points (code du salon, où 5 et S se confondraient avec un chiffre). */
+/**
+ * `noValue` : sans la valeur en points (code du salon, où 5 et S se confondraient avec un
+ * chiffre). Un joker sans lettre (« ? ») porte une étoile dessinée en CSS : son texte reste
+ * vide, et son nom (« Joker ») est sur le bouton qui le porte.
+ */
 function tileHtml(letter, { blank = false, tag = 'span', classes = '', attrs = '', noValue = false } = {}) {
-  const shown = letter === '?' ? '' : letter;
-  const value = noValue || blank || letter === '?' ? 0 : letterValue(letter);
-  return `<${tag} class="tile ${blank || letter === '?' ? 'tile--blank' : ''} ${classes}" ${attrs}><span class="tile__l">${esc(
-    shown,
-  )}</span>${value > 0 ? `<span class="tile__v">${value}</span>` : ''}</${tag}>`;
+  const joker = letter === '?';
+  const value = noValue || blank || joker ? 0 : letterValue(letter);
+  return `<${tag} class="tile ${blank || joker ? 'tile--blank' : ''} ${classes}" ${attrs}><span class="tile__l${
+    joker ? ' tile__joker' : ''
+  }">${joker ? '' : esc(letter)}</span>${value > 0 ? `<span class="tile__v">${value}</span>` : ''}</${tag}>`;
 }
 
 // Accueil
@@ -897,30 +1140,39 @@ function homeView() {
       )}">Reprendre ma place</button></div>`,
     )
     .join('');
+  // Une seule action principale : rejoindre (lien d'invitation), sinon jouer contre
+  // l'ordinateur, sinon créer un salon. Après un salon perdu, la carte « Partie introuvable »
+  // porte la sienne.
+  const solo = botLevels().length > 0;
+  let primary = 'create';
+  if (code) primary = 'join';
+  else if (lost) primary = null;
+  else if (solo) primary = 'solo';
+  const btn = (action) => `btn ${primary === action ? 'btn--primary' : ''}`;
   return `
   <main class="home">
     <h1 tabindex="-1">${plaque()}</h1>
+    <div class="hero-tiles" aria-hidden="true">${[...'JOUER'].map((letter) => tileHtml(letter)).join('')}</div>
     ${lost}
-    <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français${
-      botLevels().length ? ', ou faites une partie contre l’ordinateur' : ''
-    }.</p>
+    <p class="home__lead">Des mots croisés à plusieurs, chacun sur son écran.</p>
     ${resume}
     <form class="home__form card" id="home-form" novalidate>
       ${nameField(name)}
-      <div class="home__choices">
-        <div class="choice">
-          <h2>Nouvelle partie</h2>
-          <p>Vous serez l’hôte : vous lancez la partie quand tout le monde est arrivé.</p>
-          <button type="button" class="btn ${code || lost ? '' : 'btn--primary'}" data-action="create">Créer un salon</button>
+      <div class="home__choices ${solo ? '' : 'home__choices--single'}">
+        ${soloChoice(btn('solo'))}
+        <div class="choice choice--friends">
+          <h2>Avec des amis</h2>
+          <p>Créez un salon et envoyez-leur le code, ou entrez celui qu’on vous a donné.</p>
+          <div class="choice__actions">
+            <button type="button" class="${btn('create')}" data-action="create">Créer un salon</button>
+            <div class="join-row">
+              <label class="field"><span>Code reçu</span>
+                <input id="code" name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(code)}" placeholder="ex. K7RQ2">
+              </label>
+              <button type="button" class="${btn('join')}" data-action="join">Rejoindre</button>
+            </div>
+          </div>
         </div>
-        <div class="choice">
-          <h2>Rejoindre un salon</h2>
-          <label class="field"><span>Code reçu</span>
-            <input id="code" name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(code)}" placeholder="K7RQ2">
-          </label>
-          <button type="button" class="btn ${code ? 'btn--primary' : ''}" data-action="join">Rejoindre</button>
-        </div>
-        ${soloChoice()}
       </div>
     </form>
     <button class="btn btn--link" data-action="rules">Règles du jeu</button>
@@ -943,19 +1195,17 @@ function levelOptions(selected) {
     .join('');
 }
 
-/** Troisième choix de l'accueil : une partie seul contre l'ordinateur, lancée tout de suite. */
-function soloChoice() {
+/** Premier choix de l'accueil : une partie seul contre l'ordinateur, lancée tout de suite. */
+function soloChoice(buttonClass) {
   if (!botLevels().length) return '';
   return `<div class="choice choice--solo">
-          <div class="choice__text">
-            <h2>Jouer contre l’ordinateur</h2>
-            <p>Une partie seul, tout de suite. L’ordinateur joue de vrais mots du dictionnaire.</p>
-          </div>
-          <div class="choice__row">
+          <h2>Jouer maintenant</h2>
+          <p>Contre l’ordinateur, tout de suite.</p>
+          <div class="choice__actions choice__row">
             <label class="field"><span>Niveau</span>
               <select id="solo-level" name="level">${levelOptions(preferredLevel())}</select>
             </label>
-            <button type="button" class="btn" data-action="solo">Lancer la partie</button>
+            <button type="button" class="${buttonClass}" data-action="solo">Lancer la partie</button>
           </div>
         </div>`;
 }
@@ -1086,22 +1336,29 @@ function lobbyView(room) {
   lobbyTakeover = takeOver;
   const isHost = room.hostId === room.you || takeOver;
   const link = `${location.origin}/?salon=${room.code}`;
+  // Chaque place est un jeton : l'initiale du joueur (et son point « en ligne »), la tête de
+  // robot de l'ordinateur, ou un jeton en pointillés pour une place libre.
   const seats = Array.from({ length: 4 }, (_, i) => {
     const p = room.players[i];
-    if (!p) return `<li class="empty-seat">Place libre</li>`;
+    if (!p) return `<li class="empty-seat"><span class="seat__tile seat__tile--empty" aria-hidden="true"></span>Place libre</li>`;
     if (p.bot) {
       const remove = isHost
         ? `<button type="button" class="btn btn--quiet lobby__remove" id="remove-${esc(p.id)}" data-action="remove-bot" data-bot-id="${esc(
             p.id,
           )}">Retirer<span class="sr-only"> ${esc(p.name)}</span></button>`
         : '';
-      return `<li class="is-bot"><span class="tag tag--bot">robot</span>
-      <span>${esc(p.name)}</span>${remove}</li>`;
+      return `<li class="is-bot" data-player-id="${esc(p.id)}"><span class="seat__tile seat__tile--bot" aria-hidden="true">${botMark()}</span>
+      <span class="seat__who"><span class="seat__name">${esc(p.name)}</span> <span class="tag tag--bot">ordinateur</span></span>${remove}</li>`;
     }
-    return `<li><span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
-      <span>${esc(p.name)}</span>
+    const initial = ([...String(p.name).trim()][0] ?? '?').toUpperCase();
+    return `<li data-player-id="${esc(p.id)}"><span class="seat__mark">${tileHtml(initial, {
+      noValue: true,
+      classes: 'seat__tile',
+      attrs: 'aria-hidden="true"',
+    })}<span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span></span>
+      <span class="seat__who"><span class="seat__name">${esc(p.name)}</span>
       ${p.id === room.hostId ? '<span class="tag">hôte</span>' : ''}
-      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}
+      ${p.id === room.you ? '<span class="hint">(vous)</span>' : ''}</span>
       <span class="sr-only">, ${p.connected ? 'en ligne' : 'hors ligne'}</span></li>`;
   }).join('');
   const options = state.config.turnDurations
@@ -1116,10 +1373,12 @@ function lobbyView(room) {
           <button type="button" class="btn" data-action="add-bot">Ajouter l’ordinateur</button>
         </div>`
       : '';
+  // À gauche (en haut sur téléphone) : l'invitation, les joueurs et « Lancer la partie », qui
+  // reste au bas de l'écran du téléphone. À droite : les réglages et la discussion.
   return `
   <header class="topbar">${plaque(true)}<span class="topbar__spacer"></span>
     <button class="btn btn--quiet" data-action="rules">Règles</button>
-    <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+    <button class="btn btn--quiet" data-action="leave"><span>Quitter<span class="leave__more"> le salon</span></span></button>
   </header>
   <main class="lobby">
     <section class="lobby__main card">
@@ -1135,23 +1394,11 @@ function lobbyView(room) {
           ${navigator.share ? `<button class="btn btn--quiet" data-action="share-link" data-link="${esc(link)}">Partager…</button>` : ''}
         </div>
       </div>
-      <div>
+      <div class="lobby__seats">
         <h2>Joueurs (${room.players.length}/4)</h2>
         ${seriesLine(room, 'lobby')}
         <ul class="lobby__players">${seats}</ul>
         ${addBot}
-      </div>
-      <div class="lobby__settings">
-        ${
-          isHost
-            ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>
-               <label class="field"><span>Vérifier un mot pendant la partie</span><select id="word-check" data-keep="false">
-                 <option value="oui" ${check ? 'selected' : ''}>Autorisé</option>
-                 <option value="non" ${check ? '' : 'selected'}>Interdit</option>
-               </select></label>`
-            : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>
-               <p class="hint">Vérifier un mot pendant la partie : ${check ? 'autorisé' : 'interdit'}</p>`
-        }
       </div>
       <div class="lobby__start">
         ${
@@ -1162,19 +1409,36 @@ function lobbyView(room) {
             : `<p class="hint">En attente du lancement par ${esc(playerName(room.hostId))}…</p>`
         }
       </div>
-      <div class="alerts">
-        <h2>Alertes</h2>
-        <p class="hint">${alertsHint()}</p>
-        <div class="alerts__actions">
-          ${soundButton()}
-          ${notifyButton()}
+    </section>
+    <aside class="lobby__side">
+      <section class="card lobby__prefs" aria-labelledby="prefs-title">
+        <h2 id="prefs-title">Réglages</h2>
+        <div class="lobby__settings">
+          ${
+            isHost
+              ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>
+                 <label class="field"><span>Vérifier un mot pendant la partie</span><select id="word-check" data-keep="false">
+                   <option value="oui" ${check ? 'selected' : ''}>Autorisé</option>
+                   <option value="non" ${check ? '' : 'selected'}>Interdit</option>
+                 </select></label>`
+              : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>
+                 <p class="hint">Vérifier un mot pendant la partie : ${check ? 'autorisé' : 'interdit'}</p>`
+          }
         </div>
-      </div>
-    </section>
-    <section class="card tabs">
-      <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
-      <div class="tabs__panel">${chatView(room)}</div>
-    </section>
+        <div class="alerts">
+          <h3>Alertes</h3>
+          <p class="hint">${alertsHint()}</p>
+          <div class="alerts__actions">
+            ${soundButton()}
+            ${notifyButton()}
+          </div>
+        </div>
+      </section>
+      <section class="card tabs">
+        <div class="tabs__list"><h2 class="tabs__tab tabs__title">Discussion</h2></div>
+        <div class="tabs__panel">${chatView(room)}</div>
+      </section>
+    </aside>
   </main>`;
 }
 
@@ -1269,10 +1533,17 @@ function playerSummary(room, g, p) {
     .join(', ');
 }
 
+/** Nom affiché de l'ordinateur, là où la place manque : « Ordi · facile » (le nom entier est lu). */
+const botShort = (name) => String(name).replace(/^Ordinateur \((.+)\)$/, 'Ordi · $1');
+
+/** Marque de l'ordinateur : une tête de robot dessinée, de la couleur du texte (currentColor). */
+const botMark = () =>
+  '<svg class="bot-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M8 .4a1.2 1.2 0 1 1 0 2.4A1.2 1.2 0 0 1 8 .4ZM7.4 2.8h1.2v1.7H7.4ZM4 4.5h8a2 2 0 0 1 2 2V12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2Zm1.5 2.7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm5 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6ZM5.5 11h5v1.2h-5ZM.6 7.6H2V11H.6Zm13.4 0h1.4V11H14Z"/></svg>';
+
 /**
- * Scores sur téléphone, en une ligne : « Bob 14 », le joueur qui a la main souligné. À trois
- * ou quatre joueurs, chaque pastille passe sur deux lignes (nom, puis points), et la sienne dit
- * « vous » à la place du nom (voir style.css).
+ * Scores sur téléphone et tablette, en une ligne : « Bob 14 », le joueur qui a la main
+ * souligné, sa propre pastille marquée « vous » à la place du nom. À trois ou quatre joueurs,
+ * chaque pastille passe sur deux lignes (nom, puis points) : voir style.css.
  */
 function chipsView(room, g) {
   const current = g.status === 'playing' ? g.currentPlayerId : null;
@@ -1280,14 +1551,15 @@ function chipsView(room, g) {
     .map((p) => {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const you = p.id === room.you;
+      const bot = isBot(room, p.id);
       const classes = ['chip', p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : '', you ? 'is-you' : ''].join(' ');
-      // L'ordinateur : une pastille carrée à la place du point « en ligne ».
-      const dot = isBot(room, p.id) ? 'dot dot--bot' : `dot ${online ? 'dot--on' : ''}`;
-      return `<li class="${classes}"><span class="${dot}" aria-hidden="true"></span><span class="chip__name" aria-hidden="true">${esc(
-        p.name,
-      )}</span><span class="chip__pts" aria-hidden="true">${p.score}</span>${
-        you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''
-      }<span class="sr-only">${esc(p.name)}${you ? ' (vous)' : ''} : ${esc(playerSummary(room, g, p))}</span></li>`;
+      // L'ordinateur : sa tête de robot à la place du point « en ligne ».
+      const mark = bot ? botMark() : `<span class="dot ${online ? 'dot--on' : ''}" aria-hidden="true"></span>`;
+      return `<li class="${classes}" data-player-id="${esc(p.id)}">${mark}<span class="chip__name" aria-hidden="true">${esc(
+        bot ? botShort(p.name) : p.name,
+      )}</span>${you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''}<span class="chip__pts" aria-hidden="true">${
+        p.score
+      }</span><span class="sr-only">${esc(p.name)}${you ? ' (vous)' : ''} : ${esc(playerSummary(room, g, p))}</span></li>`;
     })
     .join('');
   return `<div class="topbar__chips"><h2 class="sr-only">Scores</h2><ol class="chips chips--${g.players.length}">${items}</ol><span class="chips__bag"><span>Sac</span> <span>${
@@ -1327,8 +1599,7 @@ function boardCells(g) {
       let inner = '';
       let label = `Ligne ${r + 1}, colonne ${c + 1}`;
       if (placed) {
-        const extra = [last.has(key) ? 'tile--last' : '', state.freshCells.has(key) ? 'tile--fresh' : ''].join(' ');
-        inner = tileHtml(placed.letter, { blank: placed.blank, classes: extra });
+        inner = tileHtml(placed.letter, { blank: placed.blank, classes: last.has(key) ? 'tile--last' : '' });
         label += `, ${placed.letter}${placed.blank ? ' (joker)' : ''}${last.has(key) ? ', dernier coup' : ''}`;
       } else if (pend) {
         const blank = rack.get(pend.tileId)?.letter === '?';
@@ -1361,7 +1632,11 @@ function previewView(g, canAct) {
   if (!canAct) return '';
   if (state.exchange) {
     const n = state.exchange.size;
-    return `<p class="preview">${n ? `${n} ${plural(n, 'lettre choisie', 'lettres choisies')}.` : 'Touchez les lettres à remettre dans le sac.'}</p>`;
+    return `<p class="preview">${
+      n
+        ? `Échange : ${n} ${plural(n, 'lettre choisie', 'lettres choisies')}.`
+        : `Échange : ${coarsePointer() ? 'touchez' : 'cliquez sur'} les lettres à remettre dans le sac.`
+    }</p>`;
   }
   const verb = coarsePointer() ? 'Touchez' : 'Cliquez sur';
   if (state.selectedTileId && !state.pending.length) {
@@ -1369,18 +1644,24 @@ function previewView(g, canAct) {
     const what = tile?.letter === '?' ? 'le joker' : `le ${tile?.letter ?? ''}`;
     return `<p class="preview">${verb} une case pour poser ${esc(what)}.</p>`;
   }
+  // Un toucher sur la case : vers la droite ; un deuxième : vers le bas ; un troisième : plus
+  // de curseur (voir onClick).
   if (state.cursor && state.pending.length === 0) {
-    const other = state.cursor.horizontal ? 'vers le bas' : 'vers la droite';
+    if (state.cursor.horizontal) {
+      return coarsePointer()
+        ? '<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire vers le bas.</p>'
+        : '<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Pour écrire vers le bas, appuyez sur Espace ou cliquez encore sur la case.</p>';
+    }
     return coarsePointer()
-      ? `<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour écrire ${other}.</p>`
-      : `<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Pour écrire ${other}, appuyez sur Espace ou cliquez encore sur la case.</p>`;
+      ? '<p class="preview">Touchez vos lettres dans l’ordre du mot. Touchez encore la case pour enlever le curseur.</p>'
+      : '<p class="preview">Tapez votre mot, ou cliquez sur vos lettres dans l’ordre. Espace écrit vers la droite ; cliquez encore sur la case pour enlever le curseur.</p>';
   }
   if (state.pending.length === 0) {
     let hint = 'Vous pouvez préparer votre coup en attendant votre tour.';
     if (isMyTurn()) {
       hint = coarsePointer()
         ? 'Touchez une case puis vos lettres dans l’ordre, ou glissez-les sur le plateau.'
-        : `Glissez vos lettres sur le plateau, ou cliquez sur une case puis sur vos lettres.<span class="kbd-hint"> ${KEYBOARD_HINT}</span>`;
+        : `Glissez vos lettres sur le plateau, ou cliquez sur une case puis sur vos lettres.<span class="kbd-hint"> ${KEYBOARD_HINT_SHORT}</span>`;
     }
     return `<p class="preview">${hint}</p>`;
   }
@@ -1424,15 +1705,18 @@ const SHOW_END = '<button class="btn" data-action="show-end">Voir les résultats
 function dockView(room, g, mine, canAct) {
   const showEnd = g.status === 'ended' && state.endDismissed;
   if (!mine || mine.resigned) {
-    const text = mine
-      ? 'Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.'
-      : 'Vous regardez cette partie : vous pourrez jouer à la prochaine.';
+    let text = 'Vous regardez cette partie : vous pourrez jouer à la prochaine.';
+    if (mine && g.status === 'ended') text = 'Partie terminée. Vous aviez abandonné.';
+    else if (mine) text = 'Vous avez abandonné cette partie. Vous pouvez suivre la fin ou quitter le salon.';
     return `<div class="notice"><p>${text}</p>${showEnd ? SHOW_END : ''}</div>`;
   }
   const myTurn = isMyTurn();
   const current = g.players.find((p) => p.id === g.currentPlayerId);
   const pendingIds = new Set(state.pending.map((p) => p.tileId));
   const rackById = new Map(g.rack.map((t) => [t.id, t]));
+  // Curseur posé sur le plateau : toucher une lettre l'écrit à la suite, elle ne se « choisit »
+  // pas. Les lettres ne sont donc pas des boutons à bascule ; la consigne les décrit.
+  const atCursor = Boolean(state.cursor) && !state.selectedTileId && !state.exchange;
   const rack = state.rackOrder
     .map((id) => rackById.get(id))
     .filter(Boolean)
@@ -1440,10 +1724,11 @@ function dockView(room, g, mine, canAct) {
       if (pendingIds.has(t.id)) return `<span class="rack__slot" aria-hidden="true"></span>`;
       const selected = state.exchange ? state.exchange.has(t.id) : state.selectedTileId === t.id;
       const label = t.letter === '?' ? 'Joker' : `${t.letter}, ${letterValue(t.letter)} ${plural(letterValue(t.letter), 'point', 'points')}`;
+      const role = atCursor ? 'aria-describedby="dock-hint"' : `aria-pressed="${selected}"`;
       return tileHtml(t.letter, {
         tag: 'button',
         classes: 'tile--rack',
-        attrs: `type="button" data-tile-id="${esc(t.id)}" data-drag="rack" aria-pressed="${selected}" aria-label="${esc(label)}"`,
+        attrs: `type="button" data-tile-id="${esc(t.id)}" data-drag="rack" ${role} aria-label="${esc(label)}"`,
       });
     })
     .join('');
@@ -1453,7 +1738,9 @@ function dockView(room, g, mine, canAct) {
   // absent y tient, et rien ne bouge au-dessus du chevalet pendant qu'on joue.
   let turn = '<div class="turn" hidden></div>';
   if (g.status === 'playing') {
-    const who = myTurn ? 'À vous de jouer' : `Au tour ${esc(ofName(current?.name))}`;
+    let who = `Au tour ${esc(ofName(current?.name))}`;
+    if (myTurn) who = 'À vous de jouer';
+    else if (current && isBot(room, current.id)) who = `${esc(current.name)} cherche un mot…`;
     turn = `<div class="turn ${myTurn ? 'turn--mine' : ''}"><span class="turn__who">${who}</span><span class="timer" id="turn-timer"></span>${skipButton(
       room,
       g,
@@ -1491,7 +1778,7 @@ function dockView(room, g, mine, canAct) {
     '<h2 class="sr-only">Votre chevalet</h2>',
     turn,
     `<div class="rack" id="rack" role="group" aria-label="Votre chevalet">${rack}</div>`,
-    `<div class="dock__preview">${previewView(g, canAct)}</div>`,
+    `<div class="dock__preview" id="dock-hint">${previewView(g, canAct)}</div>`,
     `<div class="actions">${actions}</div>`,
   ];
 }
@@ -1525,12 +1812,18 @@ function scoresView(room, g) {
       const summary = playerSummary(room, g, p);
       const bot = isBot(room, p.id);
       const dot = bot
-        ? '<span class="dot dot--bot" title="Ordinateur" aria-hidden="true"></span>'
+        ? botMark()
         : `<span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>`;
-      return `<li class="${classes}">
+      // L'ordinateur s'affiche en court (« Ordi · facile »), mais son nom entier est lu.
+      const name = bot ? `<span aria-hidden="true">${esc(botShort(p.name))}</span><span class="sr-only">${esc(p.name)}</span>` : esc(p.name);
+      // Lettres sur le chevalet : une réglette de petits jetons, un par lettre, et leur nombre
+      // (lisible d'un coup d'œil en fin de partie, quand il compte).
+      const count = Math.max(0, p.rackCount);
+      const pips = `<span class="pips">${'<i></i>'.repeat(count)}</span><span class="carnet__count">${count}</span>`;
+      return `<li class="${classes}" data-player-id="${esc(p.id)}">
         ${dot}
-        <span class="carnet__name">${esc(p.name)}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
-        <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : `${p.rackCount} l.`}</span>
+        <span class="carnet__name">${name}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
+        <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : pips}</span>
         <span class="carnet__pts" aria-hidden="true">${p.score}</span>
         <span class="sr-only">${esc(summary)}</span>
       </li>`;
@@ -1680,7 +1973,7 @@ function chatView(room) {
     .map((m) => `<li><b>${esc(m.name)}</b>${esc(m.text)}</li>`)
     .join('');
   return `<div class="chat">
-    ${items ? `<ul class="chat__list" data-scroll="chat" data-stick="bottom">${items}</ul>` : '<p class="empty">Pas encore de message.</p>'}
+    ${items ? `<ul class="chat__list" data-scroll="chat" data-stick="bottom">${items}</ul>` : '<p class="empty">Pas encore de message. Dites bonjour !</p>'}
     <form class="chat__form" id="chat-form">
       <label class="sr-only" for="chat-input">Message</label>
       <input id="chat-input" name="text" maxlength="300" autocomplete="off" placeholder="Écrire un message">
@@ -1700,7 +1993,9 @@ function unseenView(g) {
   const items = Object.entries(counts)
     .map(
       ([letter, n]) =>
-        `<div class="unseen__item ${n <= 0 ? 'is-zero' : ''}">${tileHtml(letter)}<span>${letter === '?' ? 'joker' : ''} ×${Math.max(0, n)}</span></div>`,
+        `<div class="unseen__item ${n <= 0 ? 'is-zero' : ''}">${tileHtml(letter)}<span>${
+          letter === '?' ? '<span class="sr-only">joker </span>' : ' '
+        }×${Math.max(0, n)}</span></div>`,
     )
     .join('');
   return `<p class="empty unseen__intro">${total} ${plural(total, 'lettre', 'lettres')} encore en jeu, dans le sac ou chez vos adversaires.</p><div class="unseen">${items}</div>`;
@@ -1719,27 +2014,33 @@ function listWords(words) {
   return `${words.slice(0, -1).join(', ')} et ${words.at(-1)}`;
 }
 
+/** Un mot en petits jetons (dessin seulement), suivi du mot lu par les lecteurs d'écran. */
+const miniWord = (word) =>
+  `<span class="mini-word" aria-hidden="true">${[...String(word)].map((ch) => tileHtml(ch, { noValue: true })).join('')}</span><span class="sr-only">${esc(
+    word,
+  )}</span>`;
+
 function highlightsView(g, { perPlayer, topMove, longestWord }) {
+  // Lignes en HTML : chaque partie de texte est échappée.
   const lines = [];
   if (topMove) {
     lines.push(
-      `Meilleur coup : ${playerName(topMove.playerId)}, ${listWords(topMove.words)}, ${topMove.score} ${plural(
-        topMove.score,
-        'point',
-        'points',
-      )}${topMove.turn ? ` (tour ${topMove.turn})` : ''}`,
+      `${esc(`Meilleur coup : ${playerName(topMove.playerId)}, `)}${listWords(topMove.words.map(miniWord))}${esc(
+        `, ${topMove.score} ${plural(topMove.score, 'point', 'points')}${topMove.turn ? ` (tour ${topMove.turn})` : ''}`,
+      )}`,
     );
   }
   const bingos = g.players
     .filter((p) => perPlayer[p.id]?.bingos > 0)
     .sort((a, b) => perPlayer[b.id].bingos - perPlayer[a.id].bingos)
     .map((p) => `${p.name} ×${perPlayer[p.id].bingos}`);
-  if (bingos.length) lines.push(`7 lettres : ${bingos.join(', ')}`);
-  if (longestWord) lines.push(`Mot le plus long : ${longestWord.word} (${playerName(longestWord.playerId)})`);
+  if (bingos.length) lines.push(esc(`7 lettres : ${bingos.join(', ')}`));
+  // En petits jetons, comme le meilleur coup : le même mot s'y lit de la même façon.
+  if (longestWord) lines.push(`${esc('Mot le plus long : ')}${miniWord(longestWord.word)}${esc(` (${playerName(longestWord.playerId)})`)}`);
   if (!lines.length) return '';
   return `<section class="highlights" aria-labelledby="highlights-title">
       <h3 id="highlights-title">Faits marquants</h3>
-      <ul>${lines.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>
+      <ul>${lines.map((line) => `<li>${line}</li>`).join('')}</ul>
     </section>`;
 }
 
@@ -1773,17 +2074,22 @@ function endView(room, g) {
     })
     .join('');
   const isHost = room.hostId === room.you;
-  return `<div class="end">
+  // Le titre est le nom de la boîte (lu à l'ouverture) : son texte ne change pas, l'étoile
+  // du gagnant est dessinée en CSS. « Revanche » et les autres boutons restent au bas de la
+  // boîte, visibles sans la faire défiler.
+  return `<div class="end ${winners.length ? 'end--won' : ''}">
       <h2 id="end-title" tabindex="-1">${esc(endTitle(room, g))}</h2>
       <p class="end__reason" id="end-reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
       ${seriesLine(room, 'end')}
       <ol class="ranking">${rows}</ol>
       ${highlightsView(g, highlights)}
-      ${rematchView(room)}
-      <div class="end__actions">
-        ${isHost ? '<button class="btn" data-action="back-to-lobby">Changer les réglages</button>' : ''}
-        <button class="btn" data-action="hide-end">Voir le plateau</button>
-        <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+      <div class="end__footer">
+        ${rematchView(room)}
+        <div class="end__actions">
+          ${isHost ? '<button class="btn btn--quiet" data-action="back-to-lobby">Changer les réglages</button>' : ''}
+          <button class="btn btn--quiet" data-action="hide-end">Voir le plateau</button>
+          <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
+        </div>
       </div>
     </div>`;
 }
@@ -1798,7 +2104,7 @@ function rematchView(room) {
   const enough = room.players.length >= 2;
   return `<div class="rematch">
       <button class="btn ${mine ? '' : 'btn--primary'}" data-action="rematch" ${enough ? '' : 'disabled'} aria-describedby="rematch-hint">${
-        mine ? 'Je ne suis plus partant·e' : 'Revanche'
+        mine ? 'Annuler ma revanche' : 'Revanche'
       }</button>
       <p class="hint" id="rematch-hint">${esc(rematchHint(room))}</p>
     </div>`;
@@ -1876,10 +2182,14 @@ function renderEnd(kind) {
   if (!dialog.open) {
     // Une autre boîte (règles, joker, confirmation) n'a plus lieu d'être : la partie est finie.
     if ($('#dialog').open) $('#dialog').close();
+    placeFeedback(null, dialog);
     dialog.showModal();
-    placeFeedback();
     dialog.scrollTop = 0;
     focusQuietly($('#end-title'));
+    // Partie finie sous les yeux du joueur : le classement se révèle du dernier au premier (pas
+    // à « Voir les résultats », ni après un rechargement, ni quand les votes de revanche
+    // réécrivent la boîte).
+    if (motion.takeEndReveal()) motion.revealRanking(dialog.querySelectorAll('.end-content .ranking > li'));
   }
 }
 
@@ -1964,6 +2274,8 @@ function updateTimer() {
   const s = String(remaining % 60).padStart(2, '0');
   el.textContent = `${m}:${s}`;
   el.classList.toggle('timer--low', remaining <= 15);
+  // Sous 15 secondes, le chronomètre bat chaque seconde (la couleur vient de .timer--low).
+  motion.pulseTimer(el, game().turn, remaining);
   if (isMyTurn()) warnTimer(game().turn, remaining);
 }
 
@@ -2049,10 +2361,12 @@ function toggleSound() {
   render();
 }
 
-const soundLabel = () => (soundOn() ? 'Son activé' : 'Son coupé');
-
-function soundButton() {
-  return `<button type="button" class="btn" data-action="sound">${soundLabel()}</button>`;
+/**
+ * Interrupteur du son : un nom fixe (« Son des alertes ») et son état (aria-pressed), lu et
+ * dessiné. `attr` : data-action (salon) ou data-menu (menu « ⋯ »).
+ */
+function soundButton(attr = 'data-action') {
+  return `<button type="button" class="btn btn--toggle" ${attr}="sound" aria-pressed="${soundOn()}"><span>Son des alertes</span><span class="switch" aria-hidden="true"></span></button>`;
 }
 
 /** Notifications système : service worker et page sûre (https, ou le poste local). */
@@ -2309,8 +2623,12 @@ const placementsPayload = () => state.pending.map(({ tileId, row, col, letter })
 
 async function playMove() {
   if (!isMyTurn() || state.pending.length === 0) return;
+  // Une lettre encore en vol arrive tout de suite : le coup part tel qu'il est affiché.
+  motion.finishFlights();
   const res = await send('game:play', { placements: placementsPayload() });
   if (res.ok) {
+    // L'état du coup est déjà arrivé (le serveur l'envoie avant de répondre) : les lettres se
+    // sont posées, il ne reste que le message et le coup préparé à vider.
     const words = res.words.map((w) => w.word).join(', ');
     toast(`${words} : ${res.score} ${plural(res.score, 'point', 'points')}${res.bingo ? ', dont 50 de bonus' : ''}.`, 'success');
     state.pending = [];
@@ -2321,6 +2639,8 @@ async function playMove() {
     render();
   } else {
     toast(res.error, 'error', 5000);
+    // Refus du serveur (pas une connexion perdue) : les lettres du tour font non de la tête.
+    if (!res.local) motion.shake(document.querySelectorAll('#board .tile--pending'));
   }
 }
 
@@ -2349,8 +2669,8 @@ function openDialog(html, { onClose } = {}) {
       }, 0);
     }
   };
+  placeFeedback(null, dialog);
   dialog.showModal();
-  placeFeedback();
   const first = dialog.querySelector('[autofocus]');
   if (first && document.activeElement !== first) first.focus({ preventScroll: true });
   // Les règles sont longues : on les ouvre en haut, pas au bouton du bas.
@@ -2430,7 +2750,7 @@ function showRules() {
         <span><i class="sw sw--MD" aria-hidden="true">M×2</i>Mot compte double (et ★)</span>
         <span><i class="sw sw--MT" aria-hidden="true">M×3</i>Mot compte triple</span>
       </div>
-      <p>Les cases encadrées multiplient le mot. Sur un petit écran, les cases bonus portent ces mêmes codes : L pour lettre, M pour mot.</p>
+      <p>Les cases encadrées multiplient le mot. Quand le plateau est petit (téléphone ou fenêtre étroite), les cases bonus portent ces codes : L pour lettre, M pour mot.</p>
       <ul>
         <li>Une case bonus ne compte que le tour où une lettre y est posée.</li>
         <li>Poser ses sept lettres d’un coup rapporte 50 points de plus.</li>
@@ -2450,6 +2770,7 @@ function showRules() {
       <h3>Commandes</h3>
       <ul>
         <li>Glissez une lettre sur une case, ou touchez une lettre puis une case. Touchez une lettre posée pour la reprendre.</li>
+        <li>Touchez une case pour y écrire, une deuxième fois pour écrire vers le bas, une troisième fois pour enlever le curseur.</li>
         <li class="kbd-hint">${KEYBOARD_HINT} <kbd>Espace</kbd> change de sens, <kbd>Retour arrière</kbd> efface, <kbd>Entrée</kbd> joue, <kbd>Échap</kbd> reprend tout.</li>
       </ul>
     </div>
@@ -2489,7 +2810,7 @@ function showGameMenu() {
       <div class="menu__list">
         <button class="btn" value="chat">${esc(chatLabel)}</button>
         <button type="button" class="btn" data-menu="copy">Copier le lien du salon</button>
-        <button type="button" class="btn" data-menu="sound">${soundLabel()}</button>
+        ${soundButton('data-menu')}
         ${notify}
         <button class="btn" value="rules">Règles du jeu</button>
         ${
@@ -2517,7 +2838,7 @@ function showGameMenu() {
       copyLink(link);
     } else if (what === 'sound') {
       toggleSound();
-      button.textContent = soundLabel();
+      button.setAttribute('aria-pressed', String(soundOn()));
     } else if (what === 'notify') {
       const permission = await requestTurnNotifications();
       if (permission && permission !== 'default' && button.isConnected) {
@@ -2813,9 +3134,16 @@ function onFocusOut(event) {
 
 function onClick(event) {
   if (Date.now() < suppressClickUntil) return;
+  // Clic ou toucher (detail > 0) : les lettres déplacées y vont en mouvement. Au clavier, ou
+  // par el.click() (detail 0), tout change sur place, sans mouvement.
+  const gesture = event.detail > 0;
   const actionEl = event.target.closest('[data-action]');
   if (actionEl && !actionEl.disabled) {
-    actions[actionEl.dataset.action]?.(actionEl, event);
+    const action = actionEl.dataset.action;
+    if (gesture && action === 'shuffle') motion.arm({ rack: true });
+    // « Reprendre » : la dernière lettre posée rentre la première.
+    if (gesture && action === 'recall') motion.arm({ ids: state.pending.map((p) => p.tileId).reverse(), stagger: motion.DUR.recallStep });
+    actions[action]?.(actionEl, event);
     return;
   }
   const g = game();
@@ -2826,6 +3154,8 @@ function onClick(event) {
   const rackTileEl = event.target.closest('.tile--rack');
   if (rackTileEl) {
     const id = rackTileEl.dataset.tileId;
+    // La lettre touchée et celle qui était choisie (qui redescend), ou celle posée au curseur.
+    if (gesture) motion.arm({ ids: [id, state.selectedTileId] });
     if (state.exchange) {
       if (state.exchange.has(id)) state.exchange.delete(id);
       else state.exchange.add(id);
@@ -2846,16 +3176,28 @@ function onClick(event) {
     const col = Number(cell.dataset.col);
     const pend = state.pending.find((p) => p.row === row && p.col === col);
     if (pend) {
+      // Une lettre choisie prend la place (l'autre rentre au chevalet) ; sinon celle-ci rentre.
+      if (gesture) motion.arm({ ids: [state.selectedTileId, pend.tileId] });
       if (state.selectedTileId) placeTile(state.selectedTileId, row, col);
       else returnTile(pend.tileId);
       return;
     }
     if (g.board[row][col]) return;
     if (state.selectedTileId) {
+      if (gesture) motion.arm({ ids: [state.selectedTileId] });
       placeTile(state.selectedTileId, row, col);
       return;
     }
     const same = state.cursor && state.cursor.row === row && state.cursor.col === col;
+    // Troisième toucher sur la même case (après « vers la droite » puis « vers le bas ») : le
+    // curseur s'en va. Le plateau garde le focus.
+    if (same && !state.cursor.horizontal && state.typed.length === 0) {
+      state.cursor = null;
+      state.typed = [];
+      render();
+      focusQuietly($('#board'));
+      return;
+    }
     state.cursor = { row, col, horizontal: same ? !state.cursor.horizontal : (state.cursor?.horizontal ?? true) };
     state.typed = [];
     render();
@@ -2889,10 +3231,15 @@ function onSubmit(event) {
 let homeBusy = false;
 
 /**
- * Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon créer.
- * L'invitation dit elle-même ce que fait son bouton principal (data-intent).
+ * Entrée dans un champ de l'accueil : rejoindre si un code complet est saisi, sinon l'action
+ * principale affichée (jouer contre l'ordinateur), sinon créer. L'invitation dit elle-même ce
+ * que fait son bouton principal (data-intent).
  */
-const homeIntent = (form) => form.dataset.intent ?? (cleanCode(form.elements.code.value).length === 5 ? 'join' : 'create');
+function homeIntent(form) {
+  if (form.dataset.intent) return form.dataset.intent;
+  if (cleanCode(form.elements.code.value).length === 5) return 'join';
+  return form.querySelector('.btn--primary')?.dataset.action === 'solo' ? 'solo' : 'create';
+}
 
 /**
  * Entrée refusée depuis une invitation : la page d'invitation passe dans l'état qui convient
@@ -3092,6 +3439,8 @@ function onPointerDown(event) {
     startX: event.clientX,
     startY: event.clientY,
     source: el,
+    /** Boîte de la lettre au départ : la lettre glissée part de sa taille. */
+    sourceRect: el.getBoundingClientRect(),
     ghost: null,
     over: null,
     lift: touch ? TOUCH_LIFT : 0,
@@ -3139,6 +3488,8 @@ function onPointerMove(event) {
     drag.ghost.style.setProperty('--ghost', `${drag.size}px`);
     document.body.append(drag.ghost);
     drag.source.classList.add('is-dragging');
+    // La lettre se soulève (taille et inclinaison seulement : left et top suivent le pointeur).
+    motion.lift(drag.ghost, { touch: drag.lift > 0, from: (drag.sourceRect.width || drag.size) / drag.size });
   }
   event.preventDefault();
   const { cell: target, aimY } = dropTarget(drag, event.clientX, event.clientY);
@@ -3156,6 +3507,8 @@ function onPointerMove(event) {
 
 function onPointerUp(event) {
   const current = drag;
+  // Lue avant de retirer la lettre glissée : la lettre lâchée part de là.
+  const ghostRect = current?.ghost?.getBoundingClientRect() ?? null;
   cleanupDrag();
   if (!current?.ghost) {
     // Simple appui : le clic qui suit fait son propre rendu ; sinon on rattrape un rendu différé.
@@ -3163,20 +3516,29 @@ function onPointerUp(event) {
     return;
   }
   suppressClickUntil = Date.now() + 300;
+  const id = current.tileId;
+  const origin = { [id]: ghostRect };
   const { cell, rack, under } = dropTarget(current, event.clientX, event.clientY);
   if (cell) {
     const row = Number(cell.dataset.row);
     const col = Number(cell.dataset.col);
     if (!game().board[row][col]) {
-      placeTile(current.tileId, row, col);
+      // Lâchée sur une case libre : elle s'y pose (une lettre du tour déjà là rentre).
+      const occupant = state.pending.find((p) => p.row === row && p.col === col && p.tileId !== id);
+      motion.arm({ ids: [id, occupant?.tileId], origin });
+      placeTile(id, row, col);
       return;
     }
   }
   if (rack) {
+    // Rangée sur le chevalet : elle glisse à sa place, ses voisines s'écartent.
     const before = under.closest('[data-tile-id]')?.dataset.tileId ?? null;
-    returnTile(current.tileId, before);
+    motion.arm({ ids: [id], rack: true, origin });
+    returnTile(id, before);
     return;
   }
+  // Lâchée ailleurs : elle retourne d'où elle venait.
+  motion.arm({ ids: [id], origin });
   render();
 }
 
@@ -3200,6 +3562,8 @@ function cancelDrag() {
 // ---------- Démarrage ----------
 
 async function boot() {
+  // Le premier affichage ne bouge pas : les mouvements reprennent deux images après (release).
+  motion.hold();
   try {
     const res = await fetch('/api/config');
     state.config = await res.json();
@@ -3250,10 +3614,13 @@ async function boot() {
       // Rien à reprendre : le bandeau de mise à jour n'a plus de raison d'être.
       state.restarting = false;
       if (state.invite?.loading) peekInvite();
+      motion.release();
     }
     renderBanner();
   });
   socket.on('disconnect', (reason) => {
+    // Pendant la coupure et jusqu'à la reprise, l'écran change sans mouvement.
+    motion.hold();
     state.connected = false;
     // Fermeture voulue par le serveur : la même place vient d'être ouverte dans un autre onglet
     // (le plus ancien laisse sa place). Pas de reconnexion ni de reprise automatique ici.
@@ -3279,6 +3646,7 @@ async function boot() {
   });
   socket.on('state', onState);
   render();
+  motion.release();
 }
 
 boot();

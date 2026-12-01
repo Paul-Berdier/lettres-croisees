@@ -57,7 +57,8 @@ for (const [level, label] of LEVELS) {
       await expect(page.locator('.turn--mine')).toBeVisible({ timeout: 8_000 });
       const before = await entries.count();
       await playAnyMove(page);
-      await expect(page.locator('.turn')).toContainText(`Au tour d’${botName}`);
+      // Changement voulu : la ligne du tour dit que l'ordinateur cherche (« Au tour d'… » avant).
+      await expect(page.locator('.turn')).toContainText(`${botName} cherche un mot`);
       // Sa réponse : une ligne de plus dans « Coups », à son nom, puis la main revient.
       await expect(entries).toHaveCount(before + 2, { timeout: 8_000 });
       await expect(entries.first()).toContainText(botName);
@@ -68,13 +69,14 @@ for (const [level, label] of LEVELS) {
   });
 }
 
-test('salon : l’hôte ajoute puis retire l’ordinateur, marqué « robot »', async ({ openRoom }) => {
+// Changement voulu : l'étiquette de la place dit « ordinateur » (« robot » avant).
+test('salon : l’hôte ajoute puis retire l’ordinateur, marqué « ordinateur »', async ({ openRoom }) => {
   const { host, guest } = await openRoom({ start: false });
   await expect(guest.page.locator('[data-action="add-bot"]')).toHaveCount(0);
   await host.page.locator('#bot-level').selectOption('fort');
   await host.page.locator('[data-action="add-bot"]').click();
   const seat = guest.page.locator('.lobby__players li', { hasText: 'Ordinateur (fort)' });
-  await expect(seat.locator('.tag--bot')).toHaveText('robot');
+  await expect(seat.locator('.tag--bot')).toHaveText('ordinateur');
   await expect(seat.locator('.dot')).toHaveCount(0);
   await expect(guest.page.getByRole('heading', { name: /^Joueurs/ })).toHaveText('Joueurs (3/4)');
   await host.page.locator('.lobby__players [data-action="remove-bot"]').click();
@@ -93,7 +95,8 @@ test('revanche : chacun vote, le compte se met à jour chez l’autre, et les de
   await expect(guest.page.locator('#end-dialog [data-action="back-to-lobby"]')).toHaveCount(0);
 
   await guest.page.locator('#end-dialog [data-action="rematch"]').click();
-  await expect(guest.page.locator('#end-dialog [data-action="rematch"]')).toHaveText('Je ne suis plus partant·e');
+  // Changement voulu : « Annuler ma revanche » (« Je ne suis plus partant·e » avant).
+  await expect(guest.page.locator('#end-dialog [data-action="rematch"]')).toHaveText('Annuler ma revanche');
   await expect(host.page.locator('#rematch-hint')).toHaveText('Prêts : Bruno (1/2)');
   // Il se ravise, puis revient : le compte suit chez l'hôte.
   await guest.page.locator('#end-dialog [data-action="rematch"]').click();

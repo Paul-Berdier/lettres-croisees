@@ -1,6 +1,6 @@
 // Accessibilité et rendu par régions : focus, plateau au clavier, annonces, boîtes de dialogue,
 // classement final, petits écrans, contrastes et contraste élevé de Windows.
-import { test, expect, currentPage, rackLetters, cell } from './helpers.js';
+import { test, expect, currentPage, rackLetters, cell, captureSocket } from './helpers.js';
 
 const isDesktop = (testInfo) => testInfo.project.name === 'Desktop Chrome';
 
@@ -20,38 +20,6 @@ async function tabOntoBoard(page) {
   await lastTopbarButton.focus();
   await page.keyboard.press('Tab');
   await expect(page.locator('#board')).toBeFocused();
-}
-
-/**
- * Garde une référence au socket du client (window.__socket) et au dernier état reçu
- * (window.__lastState), puis recharge la page : le joueur reprend sa place dans la partie.
- */
-async function captureSocket(page) {
-  await page.addInitScript(() => {
-    let real;
-    Object.defineProperty(window, 'io', {
-      configurable: true,
-      get() {
-        return (
-          real &&
-          ((...args) => {
-            const socket = real(...args);
-            window.__socket = socket;
-            socket.on('state', (view) => {
-              window.__lastState = view;
-            });
-            return socket;
-          })
-        );
-      },
-      set(value) {
-        real = value;
-      },
-    });
-  });
-  await page.reload();
-  await expect(page.locator('.tile--rack')).toHaveCount(7);
-  await expect.poll(() => page.evaluate(() => Boolean(window.__lastState?.game))).toBe(true);
 }
 
 /**
@@ -382,6 +350,44 @@ test('fin de partie : bandeau et notifications passent dans la boîte, visibles 
   await expect(banner).toBeVisible();
 });
 
+test('notifications : tout est lu et rien n’est coupé, même à 320 px et masquées par la suivante', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const pages = [host.page, guest.page];
+  const me = await currentPage(pages);
+  const other = otherOf(pages, me);
+  await other.setViewportSize({ width: 320, height: 568 });
+
+  // L'autre prépare son coup en attendant : une lettre sur la case centrale, que le coup prend.
+  await other.locator('.tile--rack:not(.tile--blank)').first().click();
+  await cell(other, 7, 7).click();
+  await expect(cell(other, 7, 7).locator('.tile--pending')).toBeVisible();
+  const letters = await rackLetters(me);
+  await cell(me, 7, 7).click();
+  for (const letter of letters.slice(0, 2)) await me.keyboard.press(letter);
+  await expect(me.locator('.preview--ok')).toBeVisible();
+  await me.locator('[data-action="play"]').click();
+
+  // Le coup, « À vous de jouer » et la lettre revenue : une seule notification, lue en entier.
+  const toasts = other.locator('#toasts .toast');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toHaveText(
+    /joue [A-Z]+ : \d+ points?\. À vous de jouer\. Une case de votre coup a été prise : la lettre est revenue sur votre chevalet\.$/,
+  );
+  expect(await exposedToScreenReaders(other, '#toasts .toast'), 'coup adverse lu').toBe(true);
+  const fits = (locator) => locator.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+  expect(await fits(toasts.first()), 'coup adverse en entier à 320 px').toBe(true);
+
+  // Un mot refusé juste après : son message s'affiche en entier, et le précédent reste lu.
+  await cell(other, 0, 0).click();
+  await other.keyboard.press((await rackLetters(other))[0]);
+  await other.locator('[data-action="play"]').click();
+  const error = other.locator('#toasts .toast--error');
+  await expect(error).toBeVisible();
+  expect(await fits(error), 'erreur en entier à 320 px').toBe(true);
+  expect(await exposedToScreenReaders(other, '#toasts .toast--error'), 'erreur lue').toBe(true);
+  expect(await exposedToScreenReaders(other, '#toasts .toast:first-child'), 'notification précédente toujours lue').toBe(true);
+});
+
 test('règles : la boîte s’ouvre en haut, avec « Fermer » visible', async ({ openRoom }, testInfo) => {
   const { host } = await openRoom();
   const page = host.page;
@@ -528,6 +534,90 @@ test('rendu par régions : toucher une lettre du chevalet ne remplace que le che
   expect(result.median).toBeLessThan(20);
 });
 
+test('curseur posé : les lettres du chevalet ne sont pas des boutons à bascule, et s’écrivent au curseur', async ({ openRoom }) => {
+  const { host, guest } = await openRoom();
+  const me = await currentPage([host.page, guest.page]);
+  const tiles = me.locator('.tile--rack');
+  await expect(tiles.first()).toHaveAttribute('aria-pressed', 'false');
+
+  await cell(me, 7, 6).click();
+  await expect(cell(me, 7, 6)).toHaveClass(/cell--cursor/);
+  // Toucher une lettre l'écrit : ni « choisie » ni « pas choisie », la consigne la décrit.
+  const pressed = await tiles.evaluateAll((list) => list.filter((t) => t.hasAttribute('aria-pressed')).length);
+  expect(pressed).toBe(0);
+  await expect(tiles.first()).toHaveAttribute('aria-describedby', 'dock-hint');
+  await expect(me.locator('#dock-hint')).toHaveClass(/dock__preview/);
+
+  // Une lettre ordinaire (un joker ouvrirait le choix de sa lettre).
+  const letter = me.locator('.tile--rack:not(.tile--blank)').first();
+  const label = await letter.getAttribute('aria-label');
+  await letter.click();
+  await expect(cell(me, 7, 6).locator('.tile--pending .tile__l')).toHaveText(label.slice(0, 1));
+  await expect(cell(me, 7, 7)).toHaveClass(/cell--cursor/);
+});
+
+test('échange : le plateau s’efface, et le focus perdu va à « Annuler », pas au plateau', async ({ openRoom }, testInfo) => {
+  test.skip(!isDesktop(testInfo), 'Échanger est dans « Plus… » sur téléphone');
+  const { host, guest } = await openRoom();
+  const me = await currentPage([host.page, guest.page]);
+  const filter = () => me.locator('#board').evaluate((board) => getComputedStyle(board).filter);
+
+  for (const scheme of ['light', 'dark']) {
+    await me.emulateMedia({ colorScheme: scheme });
+    expect(await filter(), `plateau normal (${scheme})`).toBe('none');
+    await me.locator('[data-action="exchange"]').click();
+    const confirm = me.locator('[data-action="exchange-confirm"]');
+    await expect(confirm).toBeVisible();
+    expect(await filter(), `plateau effacé en échange (${scheme})`).not.toBe('none');
+    await me.locator('[data-action="exchange-cancel"]').click();
+    await expect(confirm).toHaveCount(0);
+    expect(await filter(), `plateau revenu après Annuler (${scheme})`).toBe('none');
+  }
+
+  // Une lettre choisie, le focus sur « Échanger 1 lettre », puis la lettre reprise sans
+  // déplacer le focus : le bouton se grise et le focus passe à « Annuler ».
+  await me.locator('[data-action="exchange"]').click();
+  const tile = me.locator('.tile--rack').first();
+  await tile.click();
+  const confirm = me.locator('[data-action="exchange-confirm"]');
+  await expect(confirm).toBeEnabled();
+  await confirm.focus();
+  await tile.evaluate((el) => el.click());
+  await expect(confirm).toBeDisabled();
+  await expect(me.locator('[data-action="exchange-cancel"]')).toBeFocused();
+  expect(await activeKey(me)).not.toBe('#board');
+
+  // L'échange fait, le plateau revient.
+  await tile.click();
+  await me.locator('[data-action="exchange-confirm"]').click();
+  await expect(me.locator('.toast--success')).toContainText('1 lettre échangée.');
+  expect(await filter()).toBe('none');
+});
+
+test('joker : une étoile sur le chevalet, nommée « Joker », sans texte', async ({ openRoom }) => {
+  const { host } = await openRoom();
+  const page = host.page;
+  await captureSocket(page);
+  // Un seul joker sur le chevalet : la première lettre.
+  await page.evaluate(() => {
+    const view = structuredClone(window.__lastState);
+    view.game.rack = view.game.rack.map((tile, i) => ({ ...tile, letter: i === 0 ? '?' : tile.letter === '?' ? 'E' : tile.letter }));
+    for (const listener of window.__socket.listeners('state')) listener(view);
+  });
+  const joker = page.locator('.tile--rack').filter({ has: page.locator('.tile__joker') });
+  await expect(joker).toHaveCount(1);
+  await expect(joker).toHaveAccessibleName('Joker');
+  await expect(joker).toHaveAttribute('aria-label', 'Joker');
+  expect(await joker.evaluate((el) => el.textContent)).toBe('');
+  // L'étoile est dessinée (texte de remplacement vide) : rien n'est lu en plus du nom.
+  expect(await joker.locator('.tile__joker').evaluate((el) => getComputedStyle(el, '::before').content)).toContain('✱');
+  // Onglet « Lettres » : « ×2 » aligné sur les autres, « joker » lu.
+  await page.locator('#tab-unseen').click();
+  const item = page.locator('.unseen__item').filter({ has: page.locator('.tile__joker') });
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText(/^joker ×\d+$/);
+});
+
 // Rapport de contraste WCAG entre deux couleurs « rgb(r, g, b) ».
 function contrast(a, b) {
   const luminance = (color) => {
@@ -563,7 +653,8 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       };
       for (const name of [
         'focus', 'paper', 'panel', 'panel-soft', 'ocre', 'cadre', 'enamel', 'buis', 'blank-ink', 'toast-success',
-        'toast-danger', 'success', 'tab-line', 'cursor-dark', 'chalk',
+        'toast-danger', 'success', 'tab-line', 'cursor-dark', 'chalk', 'field-line', 'enamel-cell', 'enamel-deep',
+        'garance', 'muted', 'pip-edge',
       ]) {
         result[name] = token(`var(--${name})`);
       }
@@ -573,6 +664,10 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       probe.remove();
       return result;
     });
+    // Ligne du joueur qui a la main : 16 % d'ocre sur la carte (color-mix, recalculé ici).
+    const rgb = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const over = (fg, bg, t) => `rgb(${rgb(fg).map((v, i) => Math.round(v * t + rgb(bg)[i] * (1 - t))).join(', ')})`;
+    const currentRow = over(colors.ocre, colors.panel, 0.16);
     const text = {
       'lettre ×2': colors.labels.LD,
       'lettre ×3': colors.labels.LT,
@@ -582,7 +677,11 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'joker posé ce tour': [colors['blank-ink'], colors.pending],
       'notification réussie': [colors.white, colors['toast-success']],
       'notification d’erreur': [colors.white, colors['toast-danger']],
+      'notification de coup': [colors.chalk, colors.enamel],
       '7 lettres dans les coups': [colors.success, colors.panel],
+      'total de l’aperçu': [colors.white, colors['toast-success']],
+      'lettres restantes (nombre)': [colors.muted, colors.panel],
+      'lettres restantes, joueur qui a la main': [colors.muted, currentRow],
     };
     const indicators = {
       'focus sur la page': [colors.focus, colors.paper],
@@ -591,8 +690,16 @@ test('contrastes : textes à 4,5:1 et repères à 3:1, en thème clair et sombre
       'focus du plateau': [colors.ocre, colors.cadre],
       'focus du chevalet': [colors.ocre, colors.wood],
       'lettre posée ce tour': [colors.enamel, colors.pending],
-      'point du dernier coup': [colors.enamel, colors.buis],
+      // La pastille du dernier coup passe de l'émail à la garance (changement voulu).
+      'point du dernier coup': [colors.garance, colors.buis],
+      'anneau ocre sur case vide': [colors.ocre, colors['enamel-cell']],
+      'anneau ocre sur le fond du plateau': [colors.ocre, colors['enamel-deep']],
       'onglet choisi': [colors['tab-line'], colors.panel],
+      'bord des champs sur carte': [colors['field-line'], colors.panel],
+      'bord des champs sur fond doux': [colors['field-line'], colors['panel-soft']],
+      'bord des champs sur fond de page': [colors['field-line'], colors.paper],
+      'réglette des lettres restantes': [colors['pip-edge'], colors.panel],
+      'réglette, joueur qui a la main': [colors['pip-edge'], currentRow],
     };
     for (const [name, [fg, bg]] of Object.entries(text)) {
       expect(contrast(fg, bg), `${name} (${scheme})`).toBeGreaterThanOrEqual(4.5);

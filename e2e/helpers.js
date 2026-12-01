@@ -7,9 +7,11 @@ const FONT_HOSTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
 
 /**
  * Fixtures :
- * - `newPlayer(label, { clock })` ouvre un joueur dans son propre contexte de navigation
- *   (stockage séparé, comme deux appareils) et renvoie { label, context, page } ; avec
- *   `clock: true`, l'horloge de la page peut être avancée (page.clock.fastForward) ;
+ * - `newPlayer(label, { clock, reducedMotion, record })` ouvre un joueur dans son propre
+ *   contexte de navigation (stockage séparé, comme deux appareils) et renvoie
+ *   { label, context, page } ; avec `clock: true`, l'horloge de la page peut être avancée
+ *   (page.clock.fastForward) ; `reducedMotion: 'reduce'` émule la préférence du système ;
+ *   `record: true` enregistre les mouvements dès le chargement (voir recordMotion) ;
  * - `openRoom(options)` crée un salon à deux joueurs (voir plus bas).
  * Toute erreur JavaScript ou de console dans une page fait échouer le test.
  */
@@ -23,11 +25,12 @@ export const test = base.extend({
         if (message.type() === 'error') errors.push(`[${label}] console : ${message.text()}`);
       });
     };
-    await use(async (label, { clock = false } = {}) => {
-      const context = await browser.newContext();
+    await use(async (label, { clock = false, reducedMotion, record = false } = {}) => {
+      const context = await browser.newContext(reducedMotion ? { reducedMotion } : {});
       contexts.push(context);
       // Horloge pilotable (le temps s'écoule normalement tant qu'on ne l'avance pas).
       if (clock) await context.clock.install();
+      if (record) await recordMotion(context);
       await context.route(FONT_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
       context.on('page', (page) => watch(page, label));
       const page = await context.newPage();
@@ -48,15 +51,18 @@ export { expect };
  * L'hôte crée un salon, l'invité le rejoint par le lien d'invitation, puis l'hôte lance la
  * partie (sauf `start: false`).
  */
-export async function openRoom(newPlayer, { hostName = 'Alice', guestName = 'Bruno', start = true, clock = false } = {}) {
-  const host = await newPlayer('hôte', { clock });
+export async function openRoom(
+  newPlayer,
+  { hostName = 'Alice', guestName = 'Bruno', start = true, clock = false, reducedMotion, record = false } = {},
+) {
+  const host = await newPlayer('hôte', { clock, reducedMotion, record });
   await host.page.goto('/');
   await host.page.locator('#name').fill(hostName);
   await host.page.locator('[data-action="create"]').click();
   await expect(host.page).toHaveURL(/[?&]salon=[A-Z0-9]{5}/);
   const code = new URL(host.page.url()).searchParams.get('salon');
 
-  const guest = await newPlayer('invité', { clock });
+  const guest = await newPlayer('invité', { clock, reducedMotion, record });
   await guest.page.goto(`/?salon=${code}`);
   await expect(guest.page.locator('#code')).toHaveValue(code);
   await guest.page.locator('#name').fill(guestName);
@@ -129,4 +135,114 @@ export async function dragTo(page, source, target) {
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 10 });
   await page.mouse.up();
+}
+
+/**
+ * Garde une référence au socket du client (window.__socket) et au dernier état reçu
+ * (window.__lastState), puis recharge la page : le joueur reprend sa place dans la partie.
+ */
+export async function captureSocket(page) {
+  await page.addInitScript(() => {
+    let real;
+    Object.defineProperty(window, 'io', {
+      configurable: true,
+      get() {
+        return (
+          real &&
+          ((...args) => {
+            const socket = real(...args);
+            window.__socket = socket;
+            socket.on('state', (view) => {
+              window.__lastState = view;
+            });
+            return socket;
+          })
+        );
+      },
+      set(value) {
+        real = value;
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.locator('.tile--rack')).toHaveCount(7);
+  await expect.poll(() => page.evaluate(() => Boolean(window.__lastState?.game))).toBe(true);
+}
+
+/**
+ * Enregistre les mouvements d'une page (ou de toutes les pages d'un contexte) dès son
+ * chargement, dans window.__lcMotion :
+ * - chaque appel à el.animate() : { kind: 'waapi', id, delay, duration, fill, props (propriétés
+ *   des images clés), keyframes, target, at } ;
+ * - chaque animation CSS qui démarre (animationstart) et chaque transition CSS lancée
+ *   (transitionrun) : { kind, name, pseudo, target, at }.
+ * `target` décrit l'élément : { tag, id, cls, tile (data-tile-id), cell (id de la case), player
+ * (data-player-id le plus proche), list (classes de la liste qui le contient), parent (classes
+ * du parent), fx (dans le calque des mouvements) }.
+ */
+export async function recordMotion(pageOrContext) {
+  await pageOrContext.addInitScript(() => {
+    if (window.__lcMotion) return;
+    window.__lcMotion = [];
+    const describe = (el) => {
+      if (!el || el.nodeType !== 1) return null;
+      return {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        cls: typeof el.className === 'string' ? el.className.trim().replace(/\s+/g, ' ') : '',
+        tile: el.dataset?.tileId ?? null,
+        cell: el.closest('.cell')?.id ?? null,
+        player: el.closest('[data-player-id]')?.dataset.playerId ?? null,
+        list: el.closest('ol, ul')?.className ?? null,
+        parent: typeof el.parentElement?.className === 'string' ? el.parentElement.className.trim().replace(/\s+/g, ' ') : '',
+        fx: Boolean(el.closest('.fx')),
+      };
+    };
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const anim = animate.call(this, keyframes, options);
+      try {
+        const frames = Array.isArray(keyframes) ? keyframes.map((frame) => ({ ...frame })) : [];
+        const timing = typeof options === 'number' ? { duration: options } : (options ?? {});
+        window.__lcMotion.push({
+          kind: 'waapi',
+          id: timing.id ?? '',
+          delay: timing.delay ?? 0,
+          duration: timing.duration ?? 0,
+          fill: timing.fill ?? 'auto',
+          props: [...new Set(frames.flatMap((frame) => Object.keys(frame)))],
+          keyframes: frames,
+          target: describe(this),
+          at: performance.now(),
+        });
+      } catch {
+        /* le journal ne doit jamais casser la page */
+      }
+      return anim;
+    };
+    for (const type of ['animationstart', 'transitionrun']) {
+      window.addEventListener(
+        type,
+        (event) => {
+          window.__lcMotion.push({
+            kind: type,
+            name: event.animationName ?? event.propertyName ?? '',
+            pseudo: event.pseudoElement || '',
+            target: describe(event.target),
+            at: performance.now(),
+          });
+        },
+        true,
+      );
+    }
+  });
+}
+
+/** Lit et vide le journal des mouvements de la page (voir recordMotion). */
+export function motionLog(page) {
+  return page.evaluate(() => {
+    const log = window.__lcMotion ?? [];
+    window.__lcMotion = [];
+    return log;
+  });
 }
