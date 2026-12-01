@@ -1,0 +1,33 @@
+---------------------------------------------------------------------------
+Extrait synthétique au format de Morphalou 3.1 (tests de scripts/build-lexiques.mjs)
+Total : 12 lemmes et 18 formes fléchies
+Morphalou3 est distribué sous licence LGPL-LR.
+Version de 6/2016
+Morphalou3 est le résultat de la fusion de 5 lexiques :
+	- Morphalou2 (décembre 2013)
+	- DELA (décembre 2011)
+	- Dicollecte (4.3)
+	- Lefff (2.1)
+	- LGLex et LGLexLefff (3.4)
+Les colonnes du lemme sont vides sur les lignes qui suivent la première forme d'un lemme.
+---------------------------------------------------------------------------
+LEMME;;;;;;;;;FLEXION;;;;;;;;
+GRAPHIE;ID;CATÉGORIE;SOUS CATÉGORIE;LOCUTION;GENRE;AUTRES LEMMES LIÉS;PHONÉTIQUE;ORIGINES;GRAPHIE;ID;NOMBRE;MODE;GENRE;TEMPS;PERSONNE;PHONÉTIQUE;ORIGINES
+maison;1;Nom commun;;;feminine;;m E z o~;morphalou2 dela;maison;1;singular;-;-;-;-;m E z o~;morphalou2 dela
+;;;;;;;;;maisons;2;plural;-;-;-;-;m E z o~;morphalou2 dela
+désâmer;2;Verbe;;;-;;;dela;désâmer;3;-;infinitive;-;-;-;;dela
+;;;;;;;;;désâmez;4;plural;indicative;-;present;secondPerson;;dela dicollecte
+aimer;3;Verbe;;;-;;E m e;morphalou2 dela;aimer;5;-;infinitive;-;-;-;E m e;morphalou2 dela
+;;;;;;;;;aimé;6;singular;participle;masculine;past;-;E m e;morphalou2 dela
+;;;;;;;;;aimassions;7;plural;subjunctive;-;imperfect;firstPerson;;dela
+kdo;4;Nom commun;;;masculine;;;lefff;kdo;8;singular;-;-;-;-;;lefff
+ko;5;Nom commun;abréviation;;masculine;;;dela;ko;9;invariable;-;-;-;-;;dela
+ipso;6;;;;-;;;dela;ipso;10;invariable;-;-;-;-;;dela
+google;7;Nom commun;;;masculine;;;dela;google;11;singular;-;-;-;-;;dela
+etc;8;Adverbe;;;-;;;dela;etc;12;invariable;-;-;-;-;;dela
+ud;9;Nom commun;;;masculine;;;dicollecte;ud;13;invariable;-;-;-;-;;dicollecte
+yo;10;Nom commun;;;masculine;;;dela;yo;14;invariable;-;-;-;-;;dela
+wu;11;Nom commun;;;masculine;;;dela;wu;15;singular;-;-;-;-;;dela
+aca;12;Nom commun;;;masculine;;;dela;aca;16;singular;-;-;-;-;;dela
+;;;;;;;;;Aca;17;singular;-;-;-;-;;dela
+;;;;;;;;;;18;plural;-;-;-;-;;dela

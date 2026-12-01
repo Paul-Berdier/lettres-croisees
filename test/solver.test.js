@@ -8,7 +8,9 @@ import { seededRandom } from '../src/game/random.js';
 import { createSolver } from '../src/game/solver.js';
 import { chooseMove } from '../src/game/bot.js';
 
-const dictionary = loadDictionary({ logger: { warn() {} } });
+// Liste de base seule : les scores attendus ci-dessous ne doivent pas bouger quand les
+// lexiques de data/ sont reconstruits (le vocabulaire de l'ordinateur est testé dans bot.test.js).
+const dictionary = loadDictionary({ lexicons: [], logger: { warn() {} } });
 const solver = createSolver(dictionary.words());
 
 const keyOf = (placements) =>

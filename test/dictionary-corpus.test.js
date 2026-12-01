@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GRAMMALECTE_FILE, loadDictionary, normalizeWord } from '../src/dictionary.js';
+import { LEXICONS, loadDictionary, normalizeWord } from '../src/dictionary.js';
 
 /*
  * Corpus de non-régression : une modification du dictionnaire (nouvelle source, retraits)
@@ -15,7 +15,6 @@ import { GRAMMALECTE_FILE, loadDictionary, normalizeWord } from '../src/dictiona
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = path.join(ROOT, 'test', 'fixtures');
 const DATA_DIR = path.join(ROOT, 'data');
-const HAS_GRAMMALECTE = existsSync(path.join(DATA_DIR, GRAMMALECTE_FILE));
 
 /** Un mot par ligne (accents facultatifs), « # » commence un commentaire. */
 function readFixture(name) {
@@ -38,7 +37,14 @@ function assertRefused(dictionary, words) {
 const accepted = readFixture('mots-acceptes.txt');
 const refused = readFixture('mots-refuses.txt');
 const modern = readFixture('mots-modernes.txt');
-const dictionary = loadDictionary({ logger: { warn() {} } });
+const warnings = [];
+const dictionary = loadDictionary({ logger: { warn: (message) => warnings.push(message) } });
+
+test('les trois lexiques libres sont présents et chargés', () => {
+  for (const { file } of LEXICONS) assert.ok(existsSync(path.join(DATA_DIR, file)), `data/${file} manquant`);
+  assert.deepEqual(warnings, []);
+  assert.ok(dictionary.size > 1_200_000, `${dictionary.size} mots`);
+});
 
 test('les listes du corpus sont bien formées', () => {
   assert.ok(accepted.length >= 500, `${accepted.length} mots acceptés seulement`);
@@ -62,20 +68,8 @@ test('les mots anglais, formes fautives, sigles, unités et noms propres sont re
   assertRefused(dictionary, refused);
 });
 
-test('les mots récents sont acceptés une fois le lexique Grammalecte fusionné', (t) => {
-  if (!HAS_GRAMMALECTE) {
-    t.skip(`${GRAMMALECTE_FILE} absent : voir data/SOURCES.md`);
-    return;
-  }
+test('les mots récents et les mots des lexiques libres sont acceptés', () => {
   assertAccepted(dictionary, modern);
-});
-
-test('le lexique Grammalecte est accompagné du texte de sa licence', (t) => {
-  if (!HAS_GRAMMALECTE) {
-    t.skip(`${GRAMMALECTE_FILE} absent`);
-    return;
-  }
-  assert.ok(existsSync(path.join(DATA_DIR, 'LICENCE-MPL-2.0.txt')), 'data/LICENCE-MPL-2.0.txt manquant');
 });
 
 test('un mot courant retiré par erreur fait échouer le corpus et y est nommé', () => {

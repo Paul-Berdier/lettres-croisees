@@ -163,8 +163,11 @@ test('sans coup possible et moins de sept lettres dans le sac : l’ordinateur p
 });
 
 test('partie complète entre l’ordinateur fort et l’ordinateur facile', () => {
+  // Dictionnaire complet pour l'arbitre, vocabulaire courant pour l'ordinateur, comme en jeu.
   const dictionary = loadDictionary({ logger: { warn() {} } });
-  const solver = createSolver(dictionary.words());
+  const solver = createSolver(dictionary.coreWords());
+  // Le vocabulaire courant tient dans l'arbre compact du générateur (14 octets par nœud).
+  assert.ok(solver.nodeCount * 14 < 20e6, `${((solver.nodeCount * 14) / 1e6).toFixed(1)} Mo`);
   for (const [seed, levels] of [[11, ['fort', 'facile']], [12, ['moyen', 'fort']]]) {
     const random = seededRandom(seed);
     const players = levels.map((level, i) => ({ id: `bot${i}`, name: `Ordinateur (${level})`, level }));
