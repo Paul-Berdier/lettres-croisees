@@ -51,9 +51,11 @@ Les trois lexiques sont facultatifs. S'il en manque un, le serveur affiche, une 
 fichier, « … absent : ce lexique est ignoré (voir data/SOURCES.md) » et joue avec les
 autres. Sans aucun des trois, le dictionnaire est la liste de base seule.
 
-Au démarrage, les trois fichiers ajoutent environ 3,5 secondes de chargement et 100 Mo de
-mémoire JavaScript (environ 4 s et 135 Mo au total, contre 0,4 s et 32 Mo pour la liste de
-base seule, mesurés avec Node 24).
+Au démarrage, les trois fichiers ajoutent environ 3,4 secondes de chargement et 100 Mo de
+mémoire JavaScript. Mesuré avec Node 24 sur un poste Windows (trois mesures) : le
+dictionnaire se charge en 3,8 s (0,4 s pour la liste de base seule), l'arbre de
+l'ordinateur se construit en 0,1 s, et le serveur complet occupe 142 Mo de tas JavaScript
+et 345 Mo de mémoire résidente (38 Mo et 174 Mo avec la liste de base seule).
 
 ## Reconstruire les fichiers
 

@@ -50,12 +50,40 @@ et des valeurs de lettres originaux.
 
 ## Dictionnaire
 
-Le dictionnaire officiel des compétitions (ODS) n'est pas libre de droits.
-On utilise la liste libre `an-array-of-french-words` (licence MIT, environ
-336 000 formes, conjugaisons et pluriels compris), normalisée :
-majuscules, accents retirés (É → E, Œ → OE), mots de 2 à 15 lettres,
-sans tiret ni apostrophe, abréviations d'unités retirées.
-`data/ajouts.txt` et `data/retraits.txt` permettent de l'ajuster.
+Le dictionnaire officiel des compétitions (ODS) n'est pas libre de droits. Le jeu
+réunit quatre listes libres, chacune dans son propre fichier et sous sa propre licence
+(sources, filtres et reconstruction : `data/SOURCES.md`) :
+
+| Liste | Licence | Mots apportés |
+| --- | --- | --- |
+| `an-array-of-french-words` (paquet npm, liste de base) | CC0 (paquet MIT) | 311 509 |
+| `data/grammalecte-mots.txt.gz` (Grammalecte 7.7) | MPL-2.0 | + 97 656 |
+| `data/morphalou-mots.txt.gz` (Morphalou 3.1, ATILF) | LGPL-LR | + 227 524 |
+| `data/wiktionnaire-mots.txt.gz` (Wiktionnaire, via kaikki.org) | CC BY-SA 4.0 | + 670 769 |
+
+- **Forme de jeu.** Chaque graphie est normalisée : majuscules, accents retirés
+  (É → E, Œ → OE), 2 à 15 lettres, sans tiret, apostrophe ni chiffre. Noms propres,
+  sigles, unités, abréviations, fautes, mots formés sur une marque et argot de
+  L'Orange mécanique sont écartés à la fabrication des fichiers
+  (`scripts/build-lexiques.mjs`, outil de mainteneur qui ne tourne pas sur Railway) ;
+  `DEFAULT_EXCLUSIONS` (`src/dictionary.js`), `data/ajouts.txt` et
+  `data/retraits.txt` ajustent le résultat : 1 307 429 mots.
+- **Chargement fichier par fichier** (`src/dictionary.js`). Au démarrage, la liste de
+  base puis chaque `.txt.gz` présent sont lus l'un après l'autre : un seul fichier
+  décompressé en mémoire à la fois, parcouru ligne par ligne sans tableau des mots,
+  versé dans un seul `Set`. Un fichier absent est signalé une fois et ignoré. Environ
+  3,8 s, 142 Mo de tas JavaScript et 345 Mo de mémoire résidente pour le serveur complet.
+- **Vocabulaire courant de l'ordinateur.** `coreWords()` ne parcourt que la liste de
+  base, les ajouts et Grammalecte (409 154 mots, en tête du `Set`). L'ordinateur est
+  construit sur ce seul vocabulaire (`createBot`, `src/app.js`) : il ne joue jamais une
+  forme rare de Morphalou ou du Wiktionnaire (« redémasclâmes »), que l'arbitre
+  (`has`) accepte pourtant quand un joueur la pose.
+- **Onglet « Dico ».** L'événement `word:check` répond avec `lookup()` : la forme de
+  jeu, sa validité et les graphies accentuées connues, toutes sources confondues
+  (« peche » : péché, pèche, pêche, pêché), qui donnent les liens vers le
+  Wiktionnaire. Seuls les mots qui ont une graphie accentuée en gardent la liste.
+  L'hôte peut interdire la vérification pendant la partie ; elle est limitée à 20
+  demandes par 10 s et par connexion.
 
 ## Architecture
 
@@ -71,9 +99,10 @@ sans tiret ni apostrophe, abréviations d'unités retirées.
 ## Ordinateur
 
 - **Générateur de coups** (`src/game/solver.js`, algorithme d'Appel et Jacobson) :
-  arbre des mots construit une fois au démarrage (environ 590 000 nœuds, 6 Mo,
-  moins de 100 ms). Mesuré sur 400 tours en parties ordinateur contre ordinateur :
-  médiane 0,4 ms, 99 % sous 9 ms, au pire 40 ms (deux jokers). Le calcul se fait
+  arbre du vocabulaire courant construit une fois au démarrage (environ 787 000
+  nœuds, 11 Mo, une centaine de millisecondes). Mesuré sur trois parties ordinateur
+  contre ordinateur (75 tours) : médiane 1 ms, au pire 7 ms ; deux jokers en milieu
+  de partie : 55 à 110 ms. Le calcul se fait
   dans le minuteur du salon, jamais dans un gestionnaire de requête ; un coup
   préparé en plus de 150 ms est signalé dans le journal.
 - **Niveaux** (`src/game/bot.js`) : « fort » joue le meilleur coup (un joker
