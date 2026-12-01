@@ -111,6 +111,74 @@ test('revanche : chacun vote, le compte se met à jour chez l’autre, et les de
   await expect(me.locator('.tile--rack')).toHaveCount(7);
 });
 
+test('quand les deux humains abandonnent, la partie s’arrête au lieu de continuer entre ordinateurs', async ({ openRoom }) => {
+  const { host, guest } = await openRoom({ hostName: 'Alice', guestName: 'Bruno', start: false });
+  for (const level of ['facile', 'moyen']) {
+    await host.page.locator('#bot-level').selectOption(level);
+    await host.page.locator('[data-action="add-bot"]').click();
+    await expect(guest.page.locator('.lobby__players')).toContainText(`Ordinateur (${level})`);
+  }
+  await host.page.locator('[data-action="start"]').click();
+  await expect(guest.page.locator('#board')).toBeVisible();
+  for (const page of [guest.page, host.page]) {
+    await page.locator('[data-action="resign"]').click();
+    await page.locator('#dialog [value="ok"]').click();
+  }
+  for (const page of [host.page, guest.page]) {
+    await expect(page.locator('#end-dialog')).toHaveAttribute('open', '');
+    await expect(page.locator('#end-title')).toContainText('Ordinateur');
+    await expect(page.locator('#end-dialog [data-action="rematch"]')).toBeEnabled();
+  }
+});
+
+/** Secondes du compte à rebours « on l’attend encore N s. » (null s'il n'y en a pas). */
+const secondsLeft = async (locator) => {
+  const match = (await locator.textContent())?.match(/encore (\d+) s\.$/);
+  return match ? Number(match[1]) : null;
+};
+
+test('revanche : un joueur parti sans répondre est attendu 30 s, puis elle part sans lui', async ({ openRoom }) => {
+  test.setTimeout(75_000);
+  const { host, guest } = await openRoom({ hostName: 'Alice', guestName: 'Bruno' });
+  await guest.page.locator('[data-action="resign"]').click();
+  await guest.page.locator('#dialog [value="ok"]').click();
+  await expect(guest.page.locator('#end-dialog')).toHaveAttribute('open', '');
+  await guest.page.locator('#end-dialog [data-action="rematch"]').click();
+  const hint = guest.page.locator('#rematch-hint');
+  await expect(hint).toHaveText('Prêts : Bruno (1/2)');
+
+  // Alice ferme son onglet sans répondre : le compte la garde, et dit combien de temps.
+  await host.page.close();
+  await expect(hint).toHaveText(/^Prêts : Bruno \(1\/2\)\. Alice est hors ligne : on l’attend encore \d+ s\.$/);
+  const first = await secondsLeft(hint);
+  expect(first).toBeLessThanOrEqual(30);
+  await expect.poll(() => secondsLeft(hint)).toBeLessThan(first);
+
+  // Sans nouvelles d'Alice, la revanche part toute seule.
+  await expect(guest.page.locator('#end-dialog')).not.toHaveAttribute('open', '', { timeout: 40_000 });
+  await expect(guest.page.locator('.turn')).toBeVisible();
+  await expect(guest.page.locator('.history li')).toHaveCount(0);
+});
+
+test('salon d’attente : l’hôte parti depuis 30 s laisse ses commandes au joueur présent', async ({ openRoom }) => {
+  test.setTimeout(75_000);
+  const { host, guest } = await openRoom({ hostName: 'Alice', guestName: 'Bruno', start: false });
+  await expect(guest.page.locator('[data-action="start"]')).toHaveCount(0);
+  await host.page.close();
+
+  const takeover = guest.page.locator('.lobby__takeover');
+  await expect(takeover).toHaveText(
+    'Alice, l’hôte, est hors ligne : vous pouvez lancer la partie ou changer les réglages à sa place.',
+    { timeout: 40_000 },
+  );
+  // Un premier réglage fait de Bruno l'hôte, pour de bon.
+  await guest.page.locator('#turn-seconds').selectOption('60');
+  await expect(guest.page.locator('.lobby__players li', { hasText: 'Bruno' }).locator('.tag')).toHaveText('hôte');
+  await expect(takeover).toHaveCount(0);
+  await guest.page.locator('[data-action="start"]').click();
+  await expect(guest.page.locator('#board')).toBeVisible();
+});
+
 test('Dico : un mot joué ouvre l’onglet, et « peche » donne ses quatre graphies', async ({ openRoom }) => {
   const { host, guest } = await openRoom();
   const me = await currentPage([host.page, guest.page]);

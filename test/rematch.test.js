@@ -39,21 +39,23 @@ function fakeClock(start = 1_000_000) {
 
 const passingBot = { planTurn: () => ({ type: 'pass' }) };
 
-function setup() {
+function setup({ timers } = {}) {
   const clock = fakeClock();
+  const updates = [];
   const manager = new RoomManager({
     isWord: () => true,
     now: clock.now,
-    timers: clock.timers,
+    timers: timers ?? clock.timers,
     random: seededRandom(3),
+    onUpdate: (room) => updates.push(room.code),
     bot: passingBot,
   });
-  return { clock, manager };
+  return { clock, manager, updates };
 }
 
 /** Salon de deux joueurs connectés dont la partie vient de finir (l'invité abandonne). */
-function endedRoom() {
-  const { clock, manager } = setup();
+function endedRoom(options) {
+  const { clock, manager, updates } = setup(options);
   const { room, player: host } = manager.create('Alice');
   const { player: guest } = manager.join(room.code, 'Bruno');
   room.connect(host.id);
@@ -61,7 +63,7 @@ function endedRoom() {
   room.start(host.id);
   room.resign(guest.id);
   assert.equal(room.status, 'ended');
-  return { clock, manager, room, host, guest };
+  return { clock, manager, updates, room, host, guest };
 }
 
 test('hôte absent depuis 30 s après une partie : un invité peut agir et devient l’hôte', () => {
@@ -112,8 +114,8 @@ test('pendant une partie, l’hôte reste l’hôte même hors ligne', () => {
   assert.notEqual(manager.find(solo.room.code)?.hostId, solo.room.players.find((p) => p.bot).id);
 });
 
-test('revanche : elle commence quand tous les humains connectés sont prêts, sans l’hôte', () => {
-  const { manager } = setup();
+test('revanche : elle commence quand tous les humains attendus sont prêts, sans l’hôte', () => {
+  const { clock, manager } = setup();
   const { room, player: host } = manager.create('Alice');
   const { player: guest } = manager.join(room.code, 'Bruno');
   const { player: away } = manager.join(room.code, 'Chloé');
@@ -127,6 +129,8 @@ test('revanche : elle commence quand tous les humains connectés sont prêts, sa
   room.resign(host.id);
   assert.equal(room.status, 'ended');
   const round = room.round;
+  // Chloé n'est jamais venue : hors ligne depuis plus de 30 s, elle n'est plus attendue.
+  clock.advance(HOST_GRACE_MS);
 
   // L'invité dit oui puis se ravise, puis redit oui.
   assert.deepEqual(room.rematch(guest.id), { started: false });
@@ -169,6 +173,115 @@ test('revanche : un joueur qui quitte le salon n’est plus attendu ; seul, il e
   solo.room.resign(solo.player.id);
   assert.deepEqual(solo.room.rematch(solo.player.id), { started: true });
   assert.equal(solo.room.status, 'playing');
+});
+
+test('revanche : un joueur parti sans répondre est attendu 30 s, puis elle part sans lui', () => {
+  const { clock, room, host, guest, updates } = endedRoom();
+  assert.deepEqual(room.rematch(guest.id), { started: false });
+  // Alice ferme son onglet sans avoir répondu : Bruno, seul présent, a déjà voté.
+  room.disconnect(host.id);
+  assert.equal(room.status, 'ended', 'une coupure ne lance rien tout de suite');
+  clock.advance(HOST_GRACE_MS - 1000);
+  assert.equal(room.status, 'ended', 'partie depuis 29 s, Alice est encore attendue');
+  updates.length = 0;
+  clock.advance(1000);
+  assert.equal(room.status, 'playing', 'à 30 s, la revanche part sans elle, sans nouveau vote');
+  assert.deepEqual(updates, [room.code], 'le nouvel état est diffusé');
+  assert.deepEqual(room.game.players.map((p) => p.id).sort(), [host.id, guest.id].sort(), 'Alice garde sa place');
+});
+
+test('revanche : un absent qui revient à temps est de nouveau attendu, et c’est son vote qui la lance', () => {
+  const { clock, room, host, guest } = endedRoom();
+  room.rematch(guest.id);
+  room.disconnect(host.id);
+  clock.advance(20_000);
+  room.connect(host.id);
+  clock.advance(HOST_GRACE_MS);
+  assert.equal(room.status, 'ended', 'présente, Alice n’a pas répondu');
+  // Nouveau départ : le délai repart de zéro.
+  room.disconnect(host.id);
+  clock.advance(HOST_GRACE_MS - 1000);
+  assert.equal(room.status, 'ended');
+  room.connect(host.id);
+  clock.advance(HOST_GRACE_MS);
+  assert.equal(room.status, 'ended');
+  assert.deepEqual(room.rematch(host.id), { started: true });
+});
+
+test('revanche : voter pendant qu’un absent est encore attendu, ou sans personne pour jouer', () => {
+  const { clock, manager } = setup();
+  const { room, player: host } = manager.create('Alice');
+  const { player: guest } = manager.join(room.code, 'Bruno');
+  const { player: third } = manager.join(room.code, 'Chloé');
+  for (const p of [host, guest, third]) room.connect(p.id);
+  room.start(host.id);
+  room.resign(guest.id);
+  room.resign(third.id);
+  room.disconnect(third.id);
+  clock.advance(5000);
+  room.rematch(guest.id);
+  assert.deepEqual(room.rematch(host.id), { started: false }, 'Chloé est partie il y a 5 s : on l’attend');
+  clock.advance(HOST_GRACE_MS - 6000);
+  assert.equal(room.status, 'ended');
+  clock.advance(1000);
+  assert.equal(room.status, 'playing');
+
+  // Le seul joueur prêt est parti : personne n'est là pour jouer, rien ne commence.
+  const lone = endedRoom();
+  lone.room.rematch(lone.guest.id);
+  lone.room.disconnect(lone.guest.id);
+  lone.room.disconnect(lone.host.id);
+  lone.clock.advance(HOST_GRACE_MS * 2);
+  lone.manager.sweep();
+  assert.equal(lone.room.status, 'ended');
+  // Bruno, prêt, revient : Alice, partie depuis plus de 30 s, n'est plus attendue.
+  lone.room.connect(lone.guest.id);
+  assert.equal(lone.room.status, 'playing');
+});
+
+test('revanche : le nettoyage périodique la lance si son minuteur a manqué', () => {
+  // Minuteurs qui ne se déclenchent jamais : seul le nettoyage peut lancer la partie.
+  const { clock, manager, room, host, guest } = endedRoom({ timers: { set: () => 0, clear() {} } });
+  room.rematch(guest.id);
+  room.disconnect(host.id);
+  clock.advance(HOST_GRACE_MS - 1000);
+  assert.deepEqual(manager.sweep(), []);
+  assert.equal(room.status, 'ended');
+  clock.advance(1000);
+  assert.deepEqual(manager.sweep(), [room], 'le salon est à diffuser');
+  assert.equal(room.status, 'playing');
+  assert.equal(room.hostId, guest.id, 'l’hôte absent a aussi laissé son rôle');
+});
+
+test('salon d’attente : après 30 s d’absence de l’hôte, le joueur présent qui agit devient l’hôte', () => {
+  const { clock, manager } = setup();
+  const { room, player: host } = manager.create('Alice');
+  const { player: guest } = manager.join(room.code, 'Bruno');
+  room.connect(host.id);
+  room.connect(guest.id);
+  room.disconnect(host.id);
+  clock.advance(HOST_GRACE_MS - 1000);
+  for (const act of [
+    () => room.updateSettings(guest.id, { turnSeconds: 60 }),
+    () => room.addBot(guest.id, 'facile'),
+    () => room.start(guest.id),
+  ]) {
+    assert.throws(act, /Seul l’hôte/);
+  }
+  assert.equal(room.hostId, host.id);
+  clock.advance(2000);
+  // Le salon ne change pas tout seul (sa place n'est libérée qu'au bout de 3 minutes) : le
+  // client montre les commandes de l'hôte au joueur présent.
+  assert.deepEqual(manager.sweep(), []);
+  assert.equal(room.hostId, host.id);
+  assert.equal(room.updateSettings(guest.id, { turnSeconds: 60 }), true);
+  assert.equal(room.hostId, guest.id, 'Bruno est maintenant l’hôte');
+  room.addBot(guest.id, 'facile');
+  // L'ancienne hôte revient : elle n'a plus la main.
+  room.connect(host.id);
+  assert.throws(() => room.start(host.id), /Seul l’hôte/);
+  room.start(guest.id);
+  assert.equal(room.status, 'playing');
 });
 
 test('revanche : retour au salon et nouveau lancement remettent les votes à zéro', () => {
@@ -287,6 +400,9 @@ const nextState = (socket, predicate, { since = 0, timeoutMs = 4000 } = {}) =>
 
 test('revanche par les sockets : chacun vote, tout le monde voit les votes et repart en partie', async () => {
   const { url } = await startServer();
+  // Le client compte les absents attendus avec le même délai que le serveur.
+  const config = await (await fetch(`${url}/api/config`)).json();
+  assert.equal(config.hostGraceSeconds, HOST_GRACE_MS / 1000);
   const alice = client(url);
   const bruno = client(url);
   const created = await call(alice, 'room:create', { name: 'Alice' });

@@ -90,11 +90,21 @@ sans tiret ni apostrophe, abréviations d'unités retirées.
 ## Revanche et hôte
 
 - Chaque joueur dit « Revanche » (ou se ravise) ; la partie suivante commence
-  quand tous les joueurs humains connectés sont prêts, avec les mêmes réglages et
-  un nouvel ordre tiré au sort. Les absents et l'ordinateur ne sont pas attendus.
+  quand chaque joueur humain est prêt ou n'est plus attendu, avec les mêmes
+  réglages et un nouvel ordre tiré au sort. Un joueur qui n'a pas répondu est
+  attendu tant qu'il est connecté, et encore 30 s après son départ : une coupure
+  passagère ne le laisse pas de côté, et un départ ne bloque pas les autres. Un
+  minuteur lance la revanche à la fin de ce délai (le nettoyage périodique sert de
+  filet). L'ordinateur n'est jamais attendu. Le client affiche le même compte :
+  « Prêts : Bruno (1/2). Alice est hors ligne : on l'attend encore 25 s. »
 - Hors partie, un hôte hors ligne depuis 30 s laisse son rôle au joueur qui agit
-  à sa place ; après une partie, le nettoyage périodique le passe au premier
-  joueur présent.
+  à sa place : au salon d'attente, les joueurs présents voient alors ses
+  commandes. Après une partie, le nettoyage périodique le passe au premier joueur
+  présent. Au salon d'attente, le nettoyage ne change pas l'hôte : sa place est
+  libérée au bout de 3 minutes.
+- Quand plus aucun humain n'est en lice (tous ont abandonné), les places de
+  l'ordinateur abandonnent à leur tour, la plus faible d'abord : la partie
+  s'arrête, le mieux placé l'emporte, et la revanche est possible tout de suite.
 - Le résultat de chaque partie (gagnants, scores) est noté une fois ; les
   20 derniers sont gardés et sauvegardés avec le salon.
 

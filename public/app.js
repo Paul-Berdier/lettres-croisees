@@ -1074,8 +1074,17 @@ function seriesLine(room, where) {
   return `<p class="series">${esc(`${head} · ${tally.text}`)}</p>`;
 }
 
+function takeOverHint(room) {
+  const host = room.players.find((p) => p.id === room.hostId);
+  const who = host ? `${host.name}, l’hôte, est hors ligne` : 'L’hôte a quitté le salon';
+  return `${who} : vous pouvez lancer la partie ou changer les réglages à sa place.`;
+}
+
 function lobbyView(room) {
-  const isHost = room.hostId === room.you;
+  // Hôte hors ligne depuis 30 s : les joueurs présents ont ses commandes (voir canTakeOver).
+  const takeOver = canTakeOver(room);
+  lobbyTakeover = takeOver;
+  const isHost = room.hostId === room.you || takeOver;
   const link = `${location.origin}/?salon=${room.code}`;
   const seats = Array.from({ length: 4 }, (_, i) => {
     const p = room.players[i];
@@ -1147,7 +1156,8 @@ function lobbyView(room) {
       <div class="lobby__start">
         ${
           isHost
-            ? `<button class="btn btn--primary" data-action="start" ${enough ? '' : 'disabled'}>Lancer la partie</button>
+            ? `${takeOver ? `<p class="hint lobby__takeover">${esc(takeOverHint(room))}</p>` : ''}
+               <button class="btn btn--primary" data-action="start" ${enough ? '' : 'disabled'}>Lancer la partie</button>
                <p class="hint">${enough ? 'L’ordre de jeu sera tiré au sort.' : 'Il faut au moins deux joueurs pour lancer la partie.'}</p>`
             : `<p class="hint">En attente du lancement par ${esc(playerName(room.hostId))}…</p>`
         }
@@ -1780,31 +1790,54 @@ function endView(room, g) {
 
 /**
  * « Revanche » : chacun se dit prêt, et la partie suivante commence quand tous les joueurs
- * présents le sont (l'ordinateur l'est toujours). Seuls comptent les joueurs connectés.
+ * attendus le sont (l'ordinateur l'est toujours). Même règle que le serveur : un joueur qui
+ * n'a pas répondu est attendu tant qu'il est en ligne, et encore 30 s après son départ.
  */
 function rematchView(room) {
-  const present = room.players.filter((p) => !p.bot && p.connected);
-  const votes = new Set(room.rematchVotes ?? []);
-  const ready = present.filter((p) => votes.has(p.id));
-  const mine = votes.has(room.you);
+  const mine = (room.rematchVotes ?? []).includes(room.you);
   const enough = room.players.length >= 2;
-  let hint;
-  if (!enough) {
-    hint = 'Il faut au moins deux joueurs pour une revanche : invitez quelqu’un, ou passez par le salon pour ajouter l’ordinateur.';
-  } else if (!ready.length) {
-    hint =
-      present.length > 1
-        ? 'La revanche commence quand tous les joueurs présents sont prêts.'
-        : 'La revanche commence tout de suite, avec les mêmes réglages.';
-  } else {
-    hint = `Prêts : ${listWords(ready.map((p) => p.name))} (${ready.length}/${present.length})`;
-  }
   return `<div class="rematch">
       <button class="btn ${mine ? '' : 'btn--primary'}" data-action="rematch" ${enough ? '' : 'disabled'} aria-describedby="rematch-hint">${
         mine ? 'Je ne suis plus partant·e' : 'Revanche'
       }</button>
-      <p class="hint" id="rematch-hint">${esc(hint)}</p>
+      <p class="hint" id="rematch-hint">${esc(rematchHint(room))}</p>
     </div>`;
+}
+
+/** Texte sous « Revanche » : qui est prêt, et qui l'on attend encore (mis à jour chaque seconde). */
+function rematchHint(room) {
+  if (room.players.length < 2) {
+    return 'Il faut au moins deux joueurs pour une revanche : invitez quelqu’un, ou passez par le salon pour ajouter l’ordinateur.';
+  }
+  const votes = new Set(room.rematchVotes ?? []);
+  const counted = room.players.filter((p) => !p.bot && (votes.has(p.id) || graceLeft(p) > 0));
+  const ready = counted.filter((p) => votes.has(p.id));
+  const away = counted.filter((p) => !votes.has(p.id) && !p.connected);
+  let hint;
+  if (!ready.length) {
+    hint =
+      counted.length > 1
+        ? 'La revanche commence quand tous les joueurs présents sont prêts.'
+        : 'La revanche commence tout de suite, avec les mêmes réglages.';
+  } else if (ready.length === counted.length) {
+    // Le dernier absent attendu vient de cesser de l'être : le serveur lance la partie.
+    hint = 'La revanche commence…';
+  } else {
+    hint = `Prêts : ${listWords(ready.map((p) => p.name))} (${ready.length}/${counted.length})`;
+  }
+  if (!away.length) return hint;
+  const wait = Math.max(...away.map(graceLeft));
+  const names = listWords(away.map((p) => p.name));
+  const note =
+    away.length > 1 ? `${names} sont hors ligne : on les attend encore ${wait} s.` : `${names} est hors ligne : on l’attend encore ${wait} s.`;
+  return `${hint.endsWith('.') ? hint : `${hint}.`} ${note}`;
+}
+
+function updateRematchHint() {
+  const el = $('#rematch-hint');
+  if (!el || state.room?.status !== 'ended') return;
+  const text = rematchHint(state.room);
+  if (el.textContent !== text) el.textContent = text;
 }
 
 /** La fin de partie s'affiche dans une vraie boîte de dialogue (#end-dialog, index.html). */
@@ -1866,6 +1899,31 @@ function onEndClose() {
 
 // ---------- Chronomètre ----------
 
+const serverNow = () => Date.now() + state.clockOffset;
+/** Même délai que le serveur (HOST_GRACE_MS) : au-delà, un absent n'est plus attendu. */
+const hostGraceMs = () => (state.config?.hostGraceSeconds ?? 30) * 1000;
+
+/** Secondes pendant lesquelles un joueur hors ligne reste attendu (0 : il ne l'est plus). */
+function graceLeft(player) {
+  if (player.connected || player.offlineSince == null) return Infinity;
+  return Math.max(0, Math.ceil((player.offlineSince + hostGraceMs() - serverNow()) / 1000));
+}
+
+/**
+ * Salon d'attente dont l'hôte est hors ligne depuis 30 s : un joueur présent a les commandes
+ * de l'hôte, et devient l'hôte à sa première action (même règle que le serveur, avec une
+ * seconde de marge pour l'écart d'horloge).
+ */
+function canTakeOver(room) {
+  if (room?.status !== 'lobby' || room.hostId === room.you) return false;
+  const host = room.players.find((p) => p.id === room.hostId);
+  if (!host) return true;
+  return !host.connected && host.offlineSince != null && serverNow() - host.offlineSince >= hostGraceMs() + 1000;
+}
+
+/** Valeur de canTakeOver au dernier affichage du salon : le salon se redessine quand elle change. */
+let lobbyTakeover = false;
+
 function skipWait(offlineSince) {
   const elapsed = Date.now() + state.clockOffset - offlineSince;
   return Math.max(0, Math.ceil((state.config.skipGraceSeconds * 1000 - elapsed) / 1000));
@@ -1889,6 +1947,11 @@ function updateSkipButton() {
 
 function updateTimer() {
   updateSkipButton();
+  updateRematchHint();
+  if (viewKind() === 'lobby' && canTakeOver(state.room) !== lobbyTakeover) {
+    render();
+    return;
+  }
   const el = $('#turn-timer');
   const deadline = state.room?.turnDeadline;
   if (!el) return;

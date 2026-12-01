@@ -527,6 +527,82 @@ test('room:solo et room:add-bot : erreurs lisibles, aucun salon créé pour rien
   assert.deepEqual(withConfig.botLevels, ['facile', 'moyen', 'fort']);
 });
 
+/** Salon d'un humain et de deux ordinateurs, où l'un d'eux a déjà marqué des points. */
+function humanAndTwoBots() {
+  const { manager, clock } = setup();
+  const { room, player } = manager.create('Alice');
+  room.connect(player.id);
+  room.addBot(player.id, 'facile');
+  room.addBot(player.id, 'fort');
+  room.start(player.id, seededRandom(2));
+  for (let i = 0; i < 6 && room.game.board[7][7] === null; i++) {
+    if (room.game.currentPlayer.id === player.id) room.pass(player.id);
+    else clock.advance(BOT_MAX_DELAY);
+  }
+  const scorer = room.game.players.find((p) => p.score > 0);
+  assert.ok(scorer && room.botLevelOf(scorer.id), 'un ordinateur a posé le premier mot');
+  return { manager, clock, room, player, scorer };
+}
+
+test('tous les humains ont abandonné : l’ordinateur ne joue pas seul, la partie s’arrête', () => {
+  const { clock, room, player, scorer } = humanAndTwoBots();
+  const other = room.players.find((p) => p.bot && p.id !== scorer.id);
+  room.resign(player.id);
+  assert.equal(room.status, 'ended', 'pas de partie entre ordinateurs');
+  assert.equal(room.game.end.reason, 'resign');
+  assert.deepEqual(room.game.end.winnerIds, [scorer.id], 'le mieux placé l’emporte');
+  assert.deepEqual(
+    room.game.history.slice(-2).map((e) => [e.type, e.playerId]),
+    [
+      ['resign', player.id],
+      ['resign', other.id],
+    ],
+    'le moins bien placé abandonne d’abord',
+  );
+  assert.equal(clock.pendingCount(), 0, 'plus aucun coup de l’ordinateur n’est programmé');
+  assert.equal(room.series.length, 1, 'le résultat est noté');
+  assert.deepEqual(room.series[0].winnerIds, [scorer.id]);
+  const moves = room.game.history.length;
+  clock.advance(BOT_MAX_DELAY * 3);
+  assert.equal(room.game.history.length, moves);
+  // La revanche est possible tout de suite.
+  assert.deepEqual(room.rematch(player.id), { started: true });
+});
+
+test('avec deux humains, la partie continue tant que l’un d’eux est en lice', () => {
+  const { manager } = setup();
+  const { room, player: host } = manager.create('Alice');
+  const { player: guest } = manager.join(room.code, 'Bruno');
+  room.connect(host.id);
+  room.connect(guest.id);
+  room.addBot(host.id, 'facile');
+  room.addBot(host.id, 'moyen');
+  room.start(host.id, seededRandom(5));
+  room.resign(host.id);
+  assert.equal(room.status, 'playing', 'Bruno joue encore');
+  assert.equal(room.game.activePlayers.length, 3);
+  room.resign(guest.id);
+  assert.equal(room.status, 'ended');
+  assert.equal(room.game.activePlayers.length, 1);
+  assert.equal(room.series.length, 1);
+});
+
+test('restauration d’une partie où seul l’ordinateur restait en lice : elle s’arrête', () => {
+  const { room, player, scorer } = humanAndTwoBots();
+  // État écrit avant cette règle : l'humain a abandonné, la partie continuait sans lui.
+  room.game.resign(player.id);
+  assert.equal(room.game.status, 'playing');
+  const data = JSON.parse(JSON.stringify(room.toJSON()));
+  const boot = fakeClock(2_000_000);
+  const restoredManager = setup({ clock: boot }).manager;
+  assert.deepEqual(restoredManager.restore([data], boot.now()), { restored: 1, failed: [] });
+  const copy = restoredManager.find(room.code);
+  assert.equal(copy.status, 'ended');
+  assert.deepEqual(copy.game.end.winnerIds, [scorer.id]);
+  assert.equal(copy.series.length, 1);
+  assert.equal(boot.pendingCount(), 0, 'aucun coup de l’ordinateur reprogrammé');
+});
+
 test('le vrai générateur de coups joue une partie entière contre lui-même dans un salon', () => {
   const words = ['CHAT', 'CHATS', 'LA', 'LAS', 'AS', 'TA', 'TAS', 'SA', 'ET', 'TE', 'ES', 'SE', 'LE', 'LES', 'EN', 'NE', 'AN'];
   const dictionary = buildDictionary(words);

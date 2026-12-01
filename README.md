@@ -28,8 +28,11 @@ partage le code ou le lien d'invitation.
 - Reprise de la partie après rechargement de la page, coupure réseau ou redémarrage du serveur.
 - Discussion, historique des coups, lettres restantes.
 - Revanche en un clic pour tout le monde : la partie suivante commence quand tous les joueurs
-  présents sont prêts, avec les mêmes réglages. Les victoires de chaque manche sont comptées dans
-  le salon. Si l'hôte est absent depuis 30 s après une partie, un autre joueur prend son rôle.
+  présents sont prêts, avec les mêmes réglages. Un joueur parti sans répondre est attendu 30 s,
+  puis la revanche part sans lui. Les victoires de chaque manche sont comptées dans le salon.
+  Si l'hôte est absent depuis 30 s, un autre joueur prend son rôle.
+- Quand tous les joueurs humains ont abandonné, la partie s'arrête : l'ordinateur ne joue pas
+  seul contre lui-même.
 - Onglet « Dico » : « ce mot existe ? » dans le dictionnaire du jeu, avec un lien vers la
   définition de chaque graphie sur le Wiktionnaire (« peche » : pêche, péché, pèche, pêché).
   Chaque mot de l'historique y mène. L'hôte peut l'interdire pendant la partie.

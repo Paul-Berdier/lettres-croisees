@@ -132,6 +132,8 @@ export class Room {
     this.offlineSince = new Map();
     /** Joueurs prêts pour une revanche (partie terminée). */
     this.rematchVotes = new Set();
+    /** Lance la revanche quand un absent qui n'a pas répondu cesse d'être attendu. */
+    this.rematchTimer = null;
     /** Numéro de la dernière partie lancée dans ce salon. */
     this.round = 0;
     /** Résultats des dernières parties : { round, winnerIds, scores: { id: points } }. */
@@ -180,6 +182,9 @@ export class Room {
     this.connections.set(playerId, (this.connections.get(playerId) ?? 0) + 1);
     this.offlineSince.delete(playerId);
     this.touch();
+    // Un joueur prêt qui revient alors que plus personne n'est attendu : la revanche part (la
+    // connexion est ensuite diffusée par l'appelant, comme toute entrée dans le salon).
+    this.#checkRematch();
   }
 
   disconnect(playerId) {
@@ -190,9 +195,10 @@ export class Room {
       this.connections.delete(playerId);
       if (this.players.some((p) => p.id === playerId)) this.offlineSince.set(playerId, this.now());
     }
-    // Pas de revanche lancée ici : une coupure passagère d'un joueur qui n'a pas encore
-    // répondu ne doit pas lancer la partie sans lui. C'est le vote suivant qui la lance.
     this.touch();
+    // Une coupure ne lance jamais la revanche tout de suite : celui qui part sans avoir répondu
+    // est encore attendu HOST_GRACE_MS (voir #awaitedForRematch), puis elle part sans lui.
+    this.#scheduleRematch();
   }
 
   /** Depuis quand un joueur est hors ligne (null s'il est connecté). */
@@ -265,7 +271,7 @@ export class Room {
     this.rematchVotes.delete(playerId);
     if (this.hostId === playerId) this.hostId = this.#nextHost();
     this.touch();
-    this.#maybeStartRematch(this.random);
+    this.#checkRematch(this.random);
   }
 
   /** Libère les places du salon d'attente tenues par des joueurs partis depuis longtemps. */
@@ -290,6 +296,9 @@ export class Room {
   /**
    * Fin de partie dont l'hôte est absent : le rôle passe au premier humain connecté, sans
    * attendre que quelqu'un clique (appelé par le nettoyage périodique).
+   * Au salon d'attente, le salon ne change pas tout seul (sa place est libérée au bout de
+   * LOBBY_SEAT_MS) : les joueurs présents y voient les commandes de l'hôte dès HOST_GRACE_MS,
+   * et le premier qui s'en sert devient l'hôte (#assertHost ; canTakeOver dans public/app.js).
    * @returns {boolean} vrai si l'hôte a changé
    */
   handOverHost() {
@@ -359,6 +368,7 @@ export class Room {
     this.status = 'playing';
     this.round += 1;
     this.rematchVotes.clear();
+    this.#clearRematchTimer();
     this.touch();
     this.#afterGameChange();
   }
@@ -370,12 +380,14 @@ export class Room {
     this.status = 'lobby';
     this.game = null;
     this.rematchVotes.clear();
+    this.#clearRematchTimer();
     this.touch();
   }
 
   /**
    * « Revanche » : chaque joueur se dit prêt (ou ne l'est plus). Quand tous les humains
-   * connectés sont prêts, une nouvelle partie commence avec les mêmes réglages, sans l'hôte.
+   * attendus sont prêts (voir #awaitedForRematch), une nouvelle partie commence avec les mêmes
+   * réglages, sans l'hôte.
    * @returns {{started: boolean}}
    */
   rematch(playerId, random) {
@@ -391,18 +403,75 @@ export class Room {
       this.rematchVotes.add(playerId);
     }
     this.touch();
-    return { started: this.#maybeStartRematch(random) };
+    return { started: this.#checkRematch(random) };
   }
 
-  /** Lance la revanche si tous les humains connectés sont prêts (et au moins un). */
+  /**
+   * Un humain qui n'a pas répondu est attendu pour la revanche tant qu'il est connecté, et
+   * pendant HOST_GRACE_MS après son départ (une coupure passagère ne le laisse pas de côté).
+   * Le client affiche le même compte (rematchView, public/app.js).
+   */
+  #awaitedForRematch(playerId) {
+    const since = this.offlineSinceOf(playerId);
+    return since === null || this.now() - since < HOST_GRACE_MS;
+  }
+
+  /**
+   * Lance la revanche si chaque humain a voté ou n'est plus attendu, et qu'au moins un des
+   * joueurs prêts est là.
+   */
   #maybeStartRematch(random) {
     if (this.disposed || this.status !== 'ended' || this.rematchVotes.size === 0 || this.players.length < MIN_PLAYERS) {
       return false;
     }
-    const present = this.humans.filter((p) => this.isConnected(p.id));
-    if (present.length === 0 || !present.every((p) => this.rematchVotes.has(p.id))) return false;
+    const humans = this.humans;
+    if (!humans.some((p) => this.rematchVotes.has(p.id) && this.isConnected(p.id))) return false;
+    if (!humans.every((p) => this.rematchVotes.has(p.id) || !this.#awaitedForRematch(p.id))) return false;
     this.#startGame(random);
     return true;
+  }
+
+  /** Lance la revanche si elle est prête, sinon programme le moment où elle pourra l'être. */
+  #checkRematch(random = this.random) {
+    if (this.#maybeStartRematch(random)) return true;
+    this.#scheduleRematch();
+    return false;
+  }
+
+  /**
+   * Si la revanche n'attend plus que des absents qui n'ont pas répondu, elle part quand le
+   * dernier d'entre eux cesse d'être attendu, sans que personne ait à revoter.
+   */
+  #scheduleRematch() {
+    this.#clearRematchTimer();
+    if (this.disposed || this.status !== 'ended' || this.rematchVotes.size === 0) return;
+    let at = -Infinity;
+    for (const p of this.humans) {
+      if (this.rematchVotes.has(p.id)) continue;
+      const since = this.offlineSinceOf(p.id);
+      // Un joueur présent n'a pas répondu : c'est son vote (ou son départ) qui décidera.
+      if (since === null) return;
+      at = Math.max(at, since + HOST_GRACE_MS);
+    }
+    const wait = at - this.now();
+    if (!(wait > 0)) return;
+    this.rematchTimer = this.timers.set(() => {
+      this.rematchTimer = null;
+      if (this.#maybeStartRematch(this.random)) this.onUpdate?.(this);
+    }, wait);
+  }
+
+  #clearRematchTimer() {
+    if (this.rematchTimer) this.timers.clear(this.rematchTimer);
+    this.rematchTimer = null;
+  }
+
+  /**
+   * Filet de sécurité du nettoyage périodique : lance une revanche prête dont le minuteur
+   * aurait manqué. @returns {boolean} vrai si une partie a commencé
+   */
+  startRematchIfReady() {
+    return this.#maybeStartRematch(this.random);
   }
 
   #requireGame() {
@@ -457,7 +526,7 @@ export class Room {
     const player = this.player(playerId);
     if (typeof rawText !== 'string') throw new GameError('Message vide.');
     const text = rawText
-      .replace(/[\p{Cc}‪-‮⁦-⁩]/gu, ' ')
+      .replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, ' ')
       .trim()
       .slice(0, 300);
     if (!text) throw new GameError('Message vide.');
@@ -470,6 +539,7 @@ export class Room {
     this.touch();
     this.#clearTimer();
     if (!this.game) return;
+    this.#endBotOnlyGame();
     if (this.game.status === 'ended') {
       this.status = 'ended';
       this.#recordResult();
@@ -492,6 +562,23 @@ export class Room {
     if (seconds > 0) {
       this.turnDeadline = this.now() + seconds * 1000;
       this.timer = this.timers.set(() => this.#onTimeout(turn), seconds * 1000);
+    }
+  }
+
+  /**
+   * Plus aucun humain en lice (tous ont abandonné) : l'ordinateur ne joue pas seul contre
+   * lui-même. Ses places abandonnent à leur tour, la plus faible d'abord, jusqu'à la fin de la
+   * partie : le mieux placé l'emporte, et la revanche devient possible tout de suite.
+   */
+  #endBotOnlyGame() {
+    const game = this.game;
+    if (game?.status !== 'playing') return;
+    const active = game.activePlayers;
+    if (active.some((p) => !this.botLevelOf(p.id))) return;
+    // Tri stable : à score égal, l'ordre de jeu départage.
+    for (const bot of [...active].sort((a, b) => a.score - b.score)) {
+      if (game.status !== 'playing') break;
+      game.resign(bot.id);
     }
   }
 
@@ -559,6 +646,7 @@ export class Room {
   dispose() {
     this.disposed = true;
     this.#clearTimer();
+    this.#clearRematchTimer();
   }
 
   /** Relance le chronomètre du tour en cours pour `ms` millisecondes (reprise après redémarrage). */
@@ -630,6 +718,8 @@ export class Room {
     for (const p of room.players) room.offlineSince.set(p.id, bootNow);
     // Sans cela, chaque redémarrage remettrait à zéro le délai de nettoyage des salons abandonnés.
     room.updatedAt = bootNow - (Number.isFinite(data.idleMs) ? Math.max(0, data.idleMs) : 0);
+    // Sauvegarde d'avant cette règle : une partie où seul l'ordinateur restait en lice s'arrête.
+    if (room.status === 'playing') room.#endBotOnlyGame();
     if (room.status === 'playing' && room.game.status === 'ended') {
       room.status = 'ended';
       room.#recordResult();
@@ -887,8 +977,8 @@ export class RoomManager {
   }
 
   /**
-   * Supprime les salons vides ou abandonnés, libère les places d'attente fantômes et passe
-   * l'hôte d'une partie finie à un joueur présent.
+   * Supprime les salons vides ou abandonnés, libère les places d'attente fantômes, passe
+   * l'hôte absent d'une partie finie à un joueur présent, et lance une revanche prête.
    * Un salon où ne reste que l'ordinateur est vide.
    * @returns {Room[]} salons modifiés, encore ouverts, dont il faut diffuser l'état.
    */
@@ -898,6 +988,8 @@ export class RoomManager {
     for (const [code, room] of this.rooms) {
       if (room.releaseStaleSeats()) changed.add(room);
       if (room.handOverHost()) changed.add(room);
+      // Filet de sécurité : le minuteur de la revanche la lance normalement à l'heure.
+      if (room.startRematchIfReady()) changed.add(room);
       const idle = now - room.updatedAt;
       const empty = room.humans.length === 0;
       const nobodyHere = room.connectedCount === 0;

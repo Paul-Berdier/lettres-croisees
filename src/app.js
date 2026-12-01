@@ -8,7 +8,7 @@ import { GameError } from './game/game.js';
 import { publicConfig } from './game/constants.js';
 import { planBotTurn } from './game/bot.js';
 import { secureRandom } from './game/random.js';
-import { RoomManager, TURN_DURATIONS, SKIP_GRACE_MS, BOT_LEVELS, MAX_TABS_PER_SEAT } from './rooms.js';
+import { RoomManager, TURN_DURATIONS, SKIP_GRACE_MS, HOST_GRACE_MS, BOT_LEVELS, MAX_TABS_PER_SEAT } from './rooms.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -159,6 +159,8 @@ export function createGameServer({
       ...publicConfig(),
       turnDurations: TURN_DURATIONS,
       skipGraceSeconds: SKIP_GRACE_MS / 1000,
+      // Délai après lequel un absent n'est plus attendu (revanche) ni l'hôte (salon d'attente).
+      hostGraceSeconds: HOST_GRACE_MS / 1000,
       botLevels: bot ? BOT_LEVELS : [],
     });
   });
