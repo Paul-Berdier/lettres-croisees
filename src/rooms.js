@@ -1,10 +1,14 @@
 import { randomUUID, randomInt } from 'node:crypto';
 import { Game, GameError } from './game/game.js';
-import { shuffle } from './game/random.js';
+import { secureRandom, shuffle } from './game/random.js';
+import { BOT_LEVELS } from './game/bot.js';
 
+export { BOT_LEVELS };
 export const MAX_PLAYERS = 4;
 export const MIN_PLAYERS = 2;
 export const TURN_DURATIONS = [0, 60, 120, 180, 300, 600];
+/** Réglages d'un nouveau salon (et valeurs par défaut des salons sauvegardés plus anciens). */
+export const DEFAULT_SETTINGS = Object.freeze({ turnSeconds: 0, wordCheck: true });
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 5;
 const CHAT_LIMIT = 100;
@@ -12,17 +16,37 @@ const CHAT_LIMIT = 100;
 export const SKIP_GRACE_MS = 45_000;
 /** Une place de salon d'attente est libérée après ce délai hors ligne. */
 export const LOBBY_SEAT_MS = 3 * 60_000;
+/** Hors partie, un hôte hors ligne depuis ce délai laisse son rôle à un joueur présent. */
+export const HOST_GRACE_MS = 30_000;
 /** Salons créés au plus par client (adresse IP) et par fenêtre de temps. */
 export const CREATE_LIMIT = 20;
 const CREATE_WINDOW_MS = 10 * 60_000;
 /** Salons d'attente ouverts en même temps au plus par client. */
 export const OPEN_LOBBY_LIMIT = 8;
+/** Codes de salon inconnus tentés au plus par client et par fenêtre de temps. */
+export const MISS_LIMIT = 30;
+export const MISS_WINDOW_MS = 10 * 60_000;
+/** Onglets (connexions) ouverts au plus sur une même place. */
+export const MAX_TABS_PER_SEAT = 4;
 /** Temps de tour minimal laissé au joueur dont le tour reprend après un redémarrage. */
 export const RESUME_MIN_TURN_MS = 30_000;
+/** L'ordinateur joue entre 1,2 et 2,5 s après le début de son tour. */
+export const BOT_DELAY_MIN_MS = 1200;
+export const BOT_DELAY_SPREAD_MS = 1300;
+/** Au-delà, la préparation d'un coup de l'ordinateur est signalée dans le journal. */
+const BOT_SLOW_MS = 150;
+/** Résultats des parties gardés par salon. */
+export const SERIES_LIMIT = 20;
+
+const BOT_NAMES = { facile: 'Ordinateur (facile)', moyen: 'Ordinateur (moyen)', fort: 'Ordinateur (fort)' };
+const LEVEL_ERROR = 'Choisissez le niveau de l’ordinateur : facile, moyen ou fort.';
+const MISS_ERROR = 'Trop de codes de salon erronés. Réessayez dans quelques minutes.';
 
 /** Retire les caractères de contrôle, de mise en forme (sans largeur, bidi) et non attribués. */
 export function cleanName(raw) {
-  const collapsed = String(raw ?? '')
+  // Un tableau ou un objet passerait par String() : refusé d'emblée, sans calcul.
+  if (typeof raw !== 'string') throw new GameError('Choisissez un pseudo.');
+  const collapsed = raw
     .normalize('NFKC')
     .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, '')
     .replace(/[\s\p{Z}]+/gu, ' ')
@@ -38,17 +62,54 @@ export function cleanName(raw) {
 const sameName = (a, b) => a.toLocaleLowerCase('fr') === b.toLocaleLowerCase('fr');
 
 export function cleanCode(raw) {
-  return String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
+}
+
+/** Réglages lus d'une sauvegarde : seuls les champs connus et valides sont gardés. */
+function restoredSettings(saved) {
+  const settings = { ...DEFAULT_SETTINGS };
+  if (TURN_DURATIONS.includes(saved?.turnSeconds)) settings.turnSeconds = saved.turnSeconds;
+  if (typeof saved?.wordCheck === 'boolean') settings.wordCheck = saved.wordCheck;
+  return settings;
+}
+
+/** Résultats sauvegardés : les entrées mal formées sont ignorées. */
+function restoredSeries(saved) {
+  if (!Array.isArray(saved)) return [];
+  return saved
+    .filter((entry) => entry && Array.isArray(entry.winnerIds) && entry.scores && typeof entry.scores === 'object')
+    .slice(-SERIES_LIMIT)
+    .map((entry) => ({
+      round: Number.isInteger(entry.round) ? entry.round : 0,
+      winnerIds: entry.winnerIds.filter((id) => typeof id === 'string'),
+      scores: Object.fromEntries(Object.entries(entry.scores).filter(([, score]) => Number.isFinite(score))),
+    }));
 }
 
 export class Room {
   /**
    * @param {object} options
-   * @param {(room: Room) => void} [options.onUpdate] état modifié hors action d'un joueur (fin du chronomètre)
+   * @param {(room: Room) => void} [options.onUpdate] état modifié hors action d'un joueur (chronomètre, ordinateur)
    * @param {(room: Room) => void} [options.onChange] appelé à chaque modification (sauvegarde)
    * @param {string|null} [options.creatorKey] client qui a créé le salon (jamais sauvegardé)
+   * @param {((game: Game, playerId: string, level: string) => object)|null} [options.planBot]
+   *   prépare le coup de l'ordinateur (voir planBotTurn) ; null : ordinateur indisponible
+   * @param {() => number} [options.random] délai de réflexion de l'ordinateur
+   * @param {{warn?: Function}|null} [options.logger]
    */
-  constructor({ code, isWord, now, onUpdate, onChange, timers, creatorKey = null }) {
+  constructor({
+    code,
+    isWord,
+    now,
+    onUpdate,
+    onChange,
+    timers,
+    creatorKey = null,
+    planBot = null,
+    random = secureRandom,
+    logger = null,
+  }) {
     this.code = code;
     this.isWord = isWord;
     this.now = now;
@@ -56,20 +117,34 @@ export class Room {
     this.onChange = onChange;
     this.timers = timers;
     this.creatorKey = creatorKey;
+    this.planBot = planBot;
+    this.random = random;
+    this.logger = logger;
     this.players = [];
     this.hostId = null;
     this.status = 'lobby';
-    this.settings = { turnSeconds: 0 };
+    this.settings = { ...DEFAULT_SETTINGS };
     this.game = null;
     this.chat = [];
     this.turnDeadline = null;
     this.timer = null;
     this.connections = new Map();
     this.offlineSince = new Map();
+    /** Joueurs prêts pour une revanche (partie terminée). */
+    this.rematchVotes = new Set();
+    /** Numéro de la dernière partie lancée dans ce salon. */
+    this.round = 0;
+    /** Résultats des dernières parties : { round, winnerIds, scores: { id: points } }. */
+    this.series = [];
+    /** Augmente à chaque modification : une action sans effet ne diffuse rien. */
+    this.version = 0;
+    /** Salon fermé (ou serveur à l'arrêt) : plus de minuteur ni de nouvelle partie automatique. */
+    this.disposed = false;
     this.updatedAt = now();
   }
 
   touch() {
+    this.version += 1;
     this.updatedAt = this.now();
     this.onChange?.(this);
   }
@@ -80,12 +155,25 @@ export class Room {
     return player;
   }
 
+  /** Niveau de l'ordinateur à cette place, ou null pour un joueur humain. */
+  botLevelOf(playerId) {
+    return this.players.find((p) => p.id === playerId)?.bot ?? null;
+  }
+
+  /** Les joueurs humains (sans l'ordinateur). */
+  get humans() {
+    return this.players.filter((p) => !p.bot);
+  }
+
+  /** L'ordinateur est toujours « en ligne » : on n'attend jamais après lui. */
   isConnected(playerId) {
+    if (this.botLevelOf(playerId)) return true;
     return (this.connections.get(playerId) ?? 0) > 0;
   }
 
+  /** Joueurs humains connectés : un salon où seul l'ordinateur reste est un salon vide. */
   get connectedCount() {
-    return this.players.filter((p) => this.isConnected(p.id)).length;
+    return this.players.filter((p) => !p.bot && this.isConnected(p.id)).length;
   }
 
   connect(playerId) {
@@ -102,6 +190,8 @@ export class Room {
       this.connections.delete(playerId);
       if (this.players.some((p) => p.id === playerId)) this.offlineSince.set(playerId, this.now());
     }
+    // Pas de revanche lancée ici : une coupure passagère d'un joueur qui n'a pas encore
+    // répondu ne doit pas lancer la partie sans lui. C'est le vote suivant qui la lance.
     this.touch();
   }
 
@@ -125,8 +215,42 @@ export class Room {
     return player;
   }
 
+  /** L'hôte ajoute l'ordinateur au salon d'attente, au niveau choisi. */
+  addBot(playerId, level) {
+    this.#assertHost(playerId);
+    if (this.status !== 'lobby') throw new GameError('L’ordinateur s’ajoute dans le salon d’attente, avant de lancer la partie.');
+    if (!this.planBot) throw new GameError('L’ordinateur n’est pas disponible.');
+    if (!BOT_LEVELS.includes(level)) throw new GameError(LEVEL_ERROR);
+    if (this.players.length >= MAX_PLAYERS) throw new GameError('Ce salon est complet (4 joueurs maximum).');
+    const base = BOT_NAMES[level];
+    let name = base;
+    for (let n = 2; this.players.some((p) => sameName(p.name, name)); n++) name = `${base} ${n}`;
+    const bot = { id: randomUUID(), token: null, name, joinedAt: this.now(), bot: level };
+    this.players.push(bot);
+    this.touch();
+    return bot;
+  }
+
+  /** L'hôte retire l'ordinateur du salon d'attente. */
+  removeBot(playerId, botId) {
+    this.#assertHost(playerId);
+    if (this.status !== 'lobby') throw new GameError('L’ordinateur se retire dans le salon d’attente.');
+    const bot = this.players.find((p) => p.id === botId && p.bot);
+    if (!bot) throw new GameError('Cet ordinateur n’est plus dans le salon.');
+    this.players = this.players.filter((p) => p !== bot);
+    this.touch();
+  }
+
+  /** Jamais l'ordinateur : il n'a pas de jeton de reprise. */
   playerByToken(token) {
-    return this.players.find((p) => p.token === token) ?? null;
+    if (typeof token !== 'string') return null;
+    return this.players.find((p) => !p.bot && p.token === token) ?? null;
+  }
+
+  /** Prochain hôte : un humain connecté, sinon le premier humain, sinon personne. */
+  #nextHost() {
+    const humans = this.humans;
+    return (humans.find((p) => this.isConnected(p.id)) ?? humans[0])?.id ?? null;
   }
 
   /** Quitter le salon hors partie. Pendant une partie, il faut abandonner. */
@@ -138,10 +262,10 @@ export class Room {
     this.players = this.players.filter((p) => p.id !== playerId);
     this.connections.delete(playerId);
     this.offlineSince.delete(playerId);
-    if (this.hostId === playerId) {
-      this.hostId = (this.players.find((p) => this.isConnected(p.id)) ?? this.players[0])?.id ?? null;
-    }
+    this.rematchVotes.delete(playerId);
+    if (this.hostId === playerId) this.hostId = this.#nextHost();
     this.touch();
+    this.#maybeStartRematch(this.random);
   }
 
   /** Libère les places du salon d'attente tenues par des joueurs partis depuis longtemps. */
@@ -156,27 +280,85 @@ export class Room {
     return stale.length > 0;
   }
 
-  #assertHost(playerId) {
-    this.player(playerId);
-    if (this.hostId !== playerId) throw new GameError('Seul l’hôte du salon peut faire cela.');
+  /** L'hôte est-il parti (ou hors ligne depuis HOST_GRACE_MS au moins) ? */
+  #hostAway() {
+    if (!this.hostId || !this.players.some((p) => p.id === this.hostId && !p.bot)) return true;
+    const since = this.offlineSinceOf(this.hostId);
+    return since !== null && this.now() - since >= HOST_GRACE_MS;
   }
 
+  /**
+   * Fin de partie dont l'hôte est absent : le rôle passe au premier humain connecté, sans
+   * attendre que quelqu'un clique (appelé par le nettoyage périodique).
+   * @returns {boolean} vrai si l'hôte a changé
+   */
+  handOverHost() {
+    if (this.status !== 'ended' || !this.#hostAway()) return false;
+    const next = this.humans.find((p) => this.isConnected(p.id));
+    if (!next || next.id === this.hostId) return false;
+    this.hostId = next.id;
+    this.touch();
+    return true;
+  }
+
+  /**
+   * Hors partie, un joueur présent peut agir à la place d'un hôte hors ligne depuis
+   * HOST_GRACE_MS : il devient l'hôte.
+   */
+  #assertHost(playerId) {
+    const player = this.player(playerId);
+    if (this.hostId === playerId) return;
+    if (this.status !== 'playing' && !player.bot && this.#hostAway()) {
+      this.hostId = playerId;
+      this.touch();
+      return;
+    }
+    throw new GameError('Seul l’hôte du salon peut faire cela.');
+  }
+
+  /**
+   * Change les réglages fournis (les autres restent). Renvoie false si rien ne change : le
+   * salon n'est alors ni modifié ni diffusé.
+   */
   updateSettings(playerId, settings) {
     this.#assertHost(playerId);
     if (this.status === 'playing') throw new GameError('Les réglages ne changent pas en cours de partie.');
-    const turnSeconds = Number(settings?.turnSeconds);
-    if (!TURN_DURATIONS.includes(turnSeconds)) throw new GameError('Durée de tour invalide.');
-    this.settings = { ...this.settings, turnSeconds };
+    const next = { ...this.settings };
+    let provided = 0;
+    if (settings?.turnSeconds !== undefined) {
+      const turnSeconds = Number(settings.turnSeconds);
+      if (!TURN_DURATIONS.includes(turnSeconds)) throw new GameError('Durée de tour invalide.');
+      next.turnSeconds = turnSeconds;
+      provided += 1;
+    }
+    if (settings?.wordCheck !== undefined) {
+      if (typeof settings.wordCheck !== 'boolean') {
+        throw new GameError('Choisissez si la vérification des mots est autorisée ou interdite.');
+      }
+      next.wordCheck = settings.wordCheck;
+      provided += 1;
+    }
+    if (provided === 0) throw new GameError('Aucun réglage à changer.');
+    if (next.turnSeconds === this.settings.turnSeconds && next.wordCheck === this.settings.wordCheck) return false;
+    this.settings = next;
     this.touch();
+    return true;
   }
 
   start(playerId, random) {
     this.#assertHost(playerId);
     if (this.status === 'playing') throw new GameError('La partie est déjà lancée.');
+    this.#startGame(random);
+  }
+
+  /** Nouvelle partie avec les joueurs du salon, dans un ordre tiré au sort. */
+  #startGame(random) {
     if (this.players.length < MIN_PLAYERS) throw new GameError('Il faut au moins deux joueurs.');
     const order = shuffle(this.players.map(({ id, name }) => ({ id, name })), random);
     this.game = new Game({ players: order, isWord: this.isWord, random });
     this.status = 'playing';
+    this.round += 1;
+    this.rematchVotes.clear();
     this.touch();
     this.#afterGameChange();
   }
@@ -187,7 +369,40 @@ export class Room {
     if (this.status !== 'ended') throw new GameError('La partie n’est pas terminée.');
     this.status = 'lobby';
     this.game = null;
+    this.rematchVotes.clear();
     this.touch();
+  }
+
+  /**
+   * « Revanche » : chaque joueur se dit prêt (ou ne l'est plus). Quand tous les humains
+   * connectés sont prêts, une nouvelle partie commence avec les mêmes réglages, sans l'hôte.
+   * @returns {{started: boolean}}
+   */
+  rematch(playerId, random) {
+    const player = this.player(playerId);
+    if (this.status !== 'ended') throw new GameError('La partie n’est pas terminée.');
+    if (player.bot) throw new GameError('L’ordinateur est toujours prêt.');
+    if (this.rematchVotes.has(playerId)) {
+      this.rematchVotes.delete(playerId);
+    } else {
+      if (this.players.length < MIN_PLAYERS) {
+        throw new GameError('Il faut au moins deux joueurs pour une revanche. Invitez quelqu’un ou ajoutez l’ordinateur.');
+      }
+      this.rematchVotes.add(playerId);
+    }
+    this.touch();
+    return { started: this.#maybeStartRematch(random) };
+  }
+
+  /** Lance la revanche si tous les humains connectés sont prêts (et au moins un). */
+  #maybeStartRematch(random) {
+    if (this.disposed || this.status !== 'ended' || this.rematchVotes.size === 0 || this.players.length < MIN_PLAYERS) {
+      return false;
+    }
+    const present = this.humans.filter((p) => this.isConnected(p.id));
+    if (present.length === 0 || !present.every((p) => this.rematchVotes.has(p.id))) return false;
+    this.#startGame(random);
+    return true;
   }
 
   #requireGame() {
@@ -240,8 +455,9 @@ export class Room {
 
   addChat(playerId, rawText) {
     const player = this.player(playerId);
-    const text = String(rawText ?? '')
-      .replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, ' ')
+    if (typeof rawText !== 'string') throw new GameError('Message vide.');
+    const text = rawText
+      .replace(/[\p{Cc}‪-‮⁦-⁩]/gu, ' ')
       .trim()
       .slice(0, 300);
     if (!text) throw new GameError('Message vide.');
@@ -256,14 +472,39 @@ export class Room {
     if (!this.game) return;
     if (this.game.status === 'ended') {
       this.status = 'ended';
+      this.#recordResult();
+      return;
+    }
+    this.#armTurn();
+  }
+
+  /** Chronomètre du tour d'un humain, ou coup de l'ordinateur après un court délai. */
+  #armTurn() {
+    // Salon fermé ou serveur à l'arrêt : plus aucun minuteur.
+    if (this.disposed) return;
+    const turn = this.game.turn;
+    if (this.botLevelOf(this.game.currentPlayer.id)) {
+      const delay = BOT_DELAY_MIN_MS + Math.floor(this.random() * BOT_DELAY_SPREAD_MS);
+      this.timer = this.timers.set(() => this.#botTurn(turn), delay);
       return;
     }
     const seconds = this.settings.turnSeconds;
     if (seconds > 0) {
-      const turn = this.game.turn;
       this.turnDeadline = this.now() + seconds * 1000;
       this.timer = this.timers.set(() => this.#onTimeout(turn), seconds * 1000);
     }
+  }
+
+  /** Résultat de la partie finie, ajouté une seule fois par partie. */
+  #recordResult() {
+    const end = this.game?.end;
+    if (!end || this.series.at(-1)?.round === this.round) return;
+    this.series.push({
+      round: this.round,
+      winnerIds: [...end.winnerIds],
+      scores: Object.fromEntries(this.game.players.map((p) => [p.id, p.score])),
+    });
+    if (this.series.length > SERIES_LIMIT) this.series.splice(0, this.series.length - SERIES_LIMIT);
   }
 
   #onTimeout(turn) {
@@ -275,6 +516,40 @@ export class Room {
     this.onUpdate?.(this);
   }
 
+  /**
+   * Coup de l'ordinateur. Game reste le seul arbitre : un coup refusé (ou une panne du
+   * générateur) passe le tour, pour que la partie ne reste jamais bloquée.
+   */
+  #botTurn(turn) {
+    this.timer = null;
+    const game = this.game;
+    if (!game || game.status !== 'playing' || game.turn !== turn) return;
+    const bot = game.currentPlayer;
+    const level = this.botLevelOf(bot.id);
+    if (!level) return;
+    const started = performance.now();
+    try {
+      if (!this.planBot) throw new Error('ordinateur indisponible');
+      const action = this.planBot(game, bot.id, level);
+      if (action?.type === 'play') game.play(bot.id, action.placements);
+      else if (action?.type === 'exchange') game.exchange(bot.id, action.tileIds);
+      else game.pass(bot.id);
+    } catch (error) {
+      this.logger?.warn?.(`Salon ${this.code} : coup de l’ordinateur impossible (${error?.message ?? error}), tour passé.`);
+      if (game.status === 'playing' && game.turn === turn) {
+        try {
+          game.pass(bot.id);
+        } catch {
+          // Rien de plus à faire : le prochain tour de l'ordinateur sera retenté.
+        }
+      }
+    }
+    const elapsed = performance.now() - started;
+    if (elapsed > BOT_SLOW_MS) this.logger?.warn?.(`Salon ${this.code} : l’ordinateur a mis ${Math.round(elapsed)} ms à préparer son coup.`);
+    this.#afterGameChange();
+    this.onUpdate?.(this);
+  }
+
   #clearTimer() {
     if (this.timer) this.timers.clear(this.timer);
     this.timer = null;
@@ -282,6 +557,7 @@ export class Room {
   }
 
   dispose() {
+    this.disposed = true;
     this.#clearTimer();
   }
 
@@ -296,21 +572,28 @@ export class Room {
 
   /**
    * Instantané du salon pour la sauvegarde. Les jetons de reprise sont gardés (ils permettent
-   * de reprendre sa place), mais pas les connexions, le minuteur ni l'adresse du créateur.
-   * `idleMs` est le temps déjà passé sans activité ni joueur connecté, celui que compte le
-   * nettoyage : il vaut 0 tant que quelqu'un est là.
+   * de reprendre sa place), mais pas les connexions, le minuteur, les votes de revanche ni
+   * l'adresse du créateur. `idleMs` est le temps déjà passé sans activité ni joueur connecté,
+   * celui que compte le nettoyage : il vaut 0 tant que quelqu'un est là.
    */
   toJSON(now) {
     const at = typeof now === 'number' ? now : this.now();
     return {
       code: this.code,
-      players: this.players.map(({ id, token, name, joinedAt }) => ({ id, token, name, joinedAt })),
+      players: this.players.map(({ id, token, name, joinedAt, bot }) =>
+        bot ? { id, token: null, name, joinedAt, bot } : { id, token, name, joinedAt },
+      ),
       hostId: this.hostId,
       status: this.status,
-      settings: { ...this.settings },
+      // wordCheck n'est écrit que s'il diffère de la valeur par défaut : un salon sans réglage
+      // nouveau garde exactement le contenu des fichiers d'avant.
+      settings:
+        this.settings.wordCheck === DEFAULT_SETTINGS.wordCheck ? { turnSeconds: this.settings.turnSeconds } : { ...this.settings },
       chat: this.chat.map((message) => ({ ...message })),
       turnRemainingMs: this.turnDeadline ? Math.max(0, this.turnDeadline - at) : null,
       idleMs: this.connectedCount > 0 ? 0 : Math.max(0, at - this.updatedAt),
+      round: this.round,
+      series: structuredClone(this.series),
       game: this.game?.toJSON() ?? null,
     };
   }
@@ -321,33 +604,44 @@ export class Room {
    * et le temps d'arrêt du serveur n'est pas décompté du tour en cours.
    * L'inactivité déjà écoulée (`idleMs`) est reprise, sans le temps d'arrêt : un salon
    * abandonné est supprimé au bout du même temps, même si le serveur redémarre entre-temps.
+   * Si c'était au tour de l'ordinateur, il rejoue après son délai habituel.
    */
   static fromJSON(data, deps, bootNow = deps.now()) {
     const room = new Room({ ...deps, code: data.code });
-    room.players = data.players.map(({ id, token, name, joinedAt }) => ({
-      id,
-      token,
-      name,
-      joinedAt: Number.isFinite(joinedAt) ? joinedAt : bootNow,
-    }));
-    room.hostId = room.players.some((p) => p.id === data.hostId) ? data.hostId : (room.players[0]?.id ?? null);
+    room.players = data.players.map(({ id, token, name, joinedAt, bot }) => {
+      const player = { id, token: BOT_LEVELS.includes(bot) ? null : token, name, joinedAt: Number.isFinite(joinedAt) ? joinedAt : bootNow };
+      if (BOT_LEVELS.includes(bot)) player.bot = bot;
+      return player;
+    });
+    const humans = room.humans;
+    room.hostId = humans.some((p) => p.id === data.hostId) ? data.hostId : (humans[0]?.id ?? null);
     room.status = data.status;
-    room.settings = { turnSeconds: 0, ...data.settings };
+    room.settings = restoredSettings(data.settings);
     room.chat = (data.chat ?? [])
       .filter((m) => m && typeof m.text === 'string' && typeof m.name === 'string')
       .slice(-CHAT_LIMIT)
       .map((m) => ({ ...m }));
+    room.series = restoredSeries(data.series);
     room.game = data.game ? Game.fromJSON(data.game, { isWord: deps.isWord, random: deps.random }) : null;
     if (room.status !== 'lobby' && !room.game) throw new GameError('Partie sauvegardée manquante.');
     if (room.status === 'lobby') room.game = null;
+    // Sauvegardes d'avant le décompte des parties : la partie en cours (ou finie) est la dernière.
+    room.round = Number.isInteger(data.round) && data.round >= 0 ? data.round : (room.series.at(-1)?.round ?? 0) + (room.game ? 1 : 0);
     for (const p of room.players) room.offlineSince.set(p.id, bootNow);
     // Sans cela, chaque redémarrage remettrait à zéro le délai de nettoyage des salons abandonnés.
     room.updatedAt = bootNow - (Number.isFinite(data.idleMs) ? Math.max(0, data.idleMs) : 0);
-    if (room.status === 'playing' && room.game.status === 'ended') room.status = 'ended';
-    const full = room.settings.turnSeconds * 1000;
-    if (room.status === 'playing' && full > 0) {
-      const saved = Number.isFinite(data.turnRemainingMs) ? data.turnRemainingMs : full;
-      room.resumeTurnTimer(Math.min(full, Math.max(RESUME_MIN_TURN_MS, saved)));
+    if (room.status === 'playing' && room.game.status === 'ended') {
+      room.status = 'ended';
+      room.#recordResult();
+    }
+    if (room.status === 'playing') {
+      const full = room.settings.turnSeconds * 1000;
+      if (room.botLevelOf(room.game.currentPlayer.id)) {
+        room.#armTurn();
+      } else if (full > 0) {
+        const saved = Number.isFinite(data.turnRemainingMs) ? data.turnRemainingMs : full;
+        room.resumeTurnTimer(Math.min(full, Math.max(RESUME_MIN_TURN_MS, saved)));
+      }
     }
     return room;
   }
@@ -362,18 +656,28 @@ export class Room {
       players: this.players.map((p) => ({
         id: p.id,
         name: p.name,
+        bot: p.bot ?? null,
         connected: this.isConnected(p.id),
         offlineSince: this.offlineSinceOf(p.id),
       })),
       chat: this.chat.slice(-50),
       turnDeadline: this.turnDeadline,
       serverTime: this.now(),
+      rematchVotes: [...this.rematchVotes],
+      round: this.round,
+      series: this.series,
       game: this.game ? this.game.viewFor(playerId) : null,
     };
   }
 }
 
 export class RoomManager {
+  /**
+   * @param {object} options
+   * @param {{planTurn: (game: Game, playerId: string, level: string) => object}|null} [options.bot]
+   *   l'ordinateur (null : on ne peut pas l'ajouter à un salon)
+   * @param {number} [options.missLimit] codes inconnus tentés au plus par client en 10 minutes
+   */
   constructor({
     isWord,
     now = Date.now,
@@ -382,8 +686,11 @@ export class RoomManager {
     maxRooms = 1000,
     createLimit = CREATE_LIMIT,
     openLobbyLimit = OPEN_LOBBY_LIMIT,
+    missLimit = MISS_LIMIT,
     timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t) },
     store = null,
+    bot = null,
+    logger = null,
   }) {
     this.isWord = isWord;
     this.now = now;
@@ -392,10 +699,15 @@ export class RoomManager {
     this.maxRooms = maxRooms;
     this.createLimit = createLimit;
     this.openLobbyLimit = openLobbyLimit;
+    this.missLimit = missLimit;
     this.timers = timers;
     this.store = store;
+    this.bot = bot;
+    this.logger = logger;
     this.rooms = new Map();
     this.creations = new Map();
+    /** Codes inconnus tentés, par client : dates des essais récents. */
+    this.misses = new Map();
     this.store?.attach(
       (code) => this.rooms.get(code)?.toJSON() ?? null,
       () => [...this.rooms.keys()],
@@ -411,6 +723,8 @@ export class RoomManager {
       onUpdate: this.onUpdate,
       onChange: (room) => this.store?.markDirty(room.code),
       timers: this.timers,
+      planBot: this.bot?.planTurn ?? null,
+      logger: this.logger,
     };
   }
 
@@ -473,6 +787,24 @@ export class RoomManager {
     return { room, player };
   }
 
+  /**
+   * Partie seul contre l'ordinateur : un salon avec l'ordinateur, lancé tout de suite. Mêmes
+   * limites que la création d'un salon.
+   */
+  createSolo(name, level, { clientKey, random } = {}) {
+    if (!this.bot?.planTurn) throw new GameError('L’ordinateur n’est pas disponible.');
+    if (!BOT_LEVELS.includes(level)) throw new GameError(LEVEL_ERROR);
+    const { room, player } = this.create(name, { clientKey });
+    try {
+      room.addBot(player.id, level);
+      room.start(player.id, random);
+    } catch (error) {
+      this.#delete(room.code);
+      throw error;
+    }
+    return { room, player };
+  }
+
   /** Le salon de ce code, ou null. */
   find(rawCode) {
     return this.rooms.get(cleanCode(rawCode)) ?? null;
@@ -484,10 +816,37 @@ export class RoomManager {
     return room;
   }
 
-  join(code, name) {
-    const room = this.get(code);
+  #recentMisses(clientKey) {
+    const now = this.now();
+    return (this.misses.get(clientKey) ?? []).filter((t) => now - t < MISS_WINDOW_MS);
+  }
+
+  /**
+   * Salon cherché par un client qui tape ou reçoit un code. Au-delà de `missLimit` codes
+   * inconnus en 10 minutes, le client est refusé, même avec un bon code : la limite ne doit pas
+   * dire elle-même si un code existe.
+   */
+  #lookup(rawCode, clientKey) {
+    if (clientKey) {
+      const recent = this.#recentMisses(clientKey);
+      if (recent.length >= this.missLimit) throw new GameError(MISS_ERROR, { reason: 'trop-de-codes' });
+      const room = this.find(rawCode);
+      if (room) return room;
+      recent.push(this.now());
+      this.misses.set(clientKey, recent);
+    }
+    return this.get(rawCode);
+  }
+
+  join(code, name, { clientKey } = {}) {
+    const room = this.#lookup(code, clientKey);
     const player = room.addPlayer(name);
     return { room, player };
+  }
+
+  /** Ce que montre une invitation avant d'entrer : compte dans les codes tentés. */
+  peek(code, { clientKey } = {}) {
+    return this.#lookup(code, clientKey);
   }
 
   /**
@@ -528,16 +887,19 @@ export class RoomManager {
   }
 
   /**
-   * Supprime les salons vides ou abandonnés et libère les places d'attente fantômes.
+   * Supprime les salons vides ou abandonnés, libère les places d'attente fantômes et passe
+   * l'hôte d'une partie finie à un joueur présent.
+   * Un salon où ne reste que l'ordinateur est vide.
    * @returns {Room[]} salons modifiés, encore ouverts, dont il faut diffuser l'état.
    */
   sweep() {
     const now = this.now();
-    const changed = [];
+    const changed = new Set();
     for (const [code, room] of this.rooms) {
-      if (room.releaseStaleSeats()) changed.push(room);
+      if (room.releaseStaleSeats()) changed.add(room);
+      if (room.handOverHost()) changed.add(room);
       const idle = now - room.updatedAt;
-      const empty = room.players.length === 0;
+      const empty = room.humans.length === 0;
       const nobodyHere = room.connectedCount === 0;
       const limit = room.status === 'playing' ? 6 * 3600_000 : 10 * 60_000;
       if (empty || (nobodyHere && idle > limit)) this.#delete(code);
@@ -547,12 +909,18 @@ export class RoomManager {
       if (recent.length) this.creations.set(key, recent);
       else this.creations.delete(key);
     }
-    return changed.filter((room) => this.rooms.has(room.code));
+    for (const [key, times] of this.misses) {
+      const recent = times.filter((t) => now - t < MISS_WINDOW_MS);
+      if (recent.length) this.misses.set(key, recent);
+      else this.misses.delete(key);
+    }
+    return [...changed].filter((room) => this.rooms.has(room.code));
   }
 
   /** Ferme tout de suite un salon d'attente où ce joueur était seul, sans autre onglet ouvert. */
   discardIfAbandoned(room, playerId) {
-    const alone = room.players.length === 1 && room.players[0].id === playerId;
+    const humans = room.humans;
+    const alone = humans.length === 1 && humans[0].id === playerId;
     if (room.status === 'lobby' && alone && room.connectedCount === 0) this.#delete(room.code);
   }
 

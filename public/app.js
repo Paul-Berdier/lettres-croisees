@@ -7,6 +7,13 @@ const SESSION_KEY = 'lc:session';
 const PLACES_KEY = 'lc:places';
 const NAME_KEY = 'lc:name';
 const SOUND_KEY = 'lc:sound';
+const LEVEL_KEY = 'lc:niveau';
+
+/** Niveaux de l'ordinateur, tels que les envoie le serveur (/api/config). */
+const LEVEL_LABELS = { facile: 'Facile', moyen: 'Moyen', fort: 'Fort' };
+/** Définitions : un simple lien vers le Wiktionnaire, rien n'en est chargé ni copié. */
+const WIKTIONARY = 'https://fr.wiktionary.org/wiki/';
+const WORD_CHECK_OFF = 'La vérification des mots est désactivée pour cette partie.';
 
 const TITLE = 'Lettres croisées';
 const TITLE_TURN = '(À vous) Lettres croisées';
@@ -41,6 +48,7 @@ const TABS = [
   ['history', 'Coups'],
   ['chat', 'Discussion'],
   ['unseen', 'Lettres'],
+  ['dico', 'Dico'],
 ];
 
 const state = {
@@ -72,6 +80,12 @@ const state = {
   invite: null,
   /** Reprise automatique toujours en échec après plusieurs essais. */
   resumeFailed: false,
+  /** Onglet « Dico » : mot vérifié, réponse du serveur ({word, valid, forms}) ou erreur. */
+  dico: { query: '', result: null, error: null, busy: false },
+  /** Cette place a été reprise dans un autre onglet : celui-ci est déconnecté pour de bon. */
+  kicked: false,
+  /** Connexion refusée par le serveur (trop de connexions) : son message. */
+  connectError: null,
 };
 
 let socket;
@@ -80,6 +94,8 @@ let suppressClickUntil = 0;
 let previewTimer = null;
 let resumeAttempts = 0;
 let resumeRetryTimer = null;
+let connectRetryTimer = null;
+const CONNECT_RETRY_MS = 15_000;
 
 /** Écran tactile (doigt) plutôt que souris : les consignes parlent de « toucher ». */
 const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
@@ -166,6 +182,10 @@ function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
 
 function send(event, payload = {}) {
   return new Promise((resolve) => {
+    if (state.kicked) {
+      resolve({ ok: false, error: 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.' });
+      return;
+    }
     if (!socket?.connected) {
       resolve({ ok: false, error: 'Connexion au serveur perdue, nouvelle tentative en cours.' });
       return;
@@ -210,6 +230,7 @@ function forgetSession({ keepPlace = false } = {}) {
   state.lastHistoryN = null;
   state.lastChatId = undefined;
   state.unread = 0;
+  state.dico = { query: '', result: null, error: null, busy: false };
   setUrl(null);
 }
 
@@ -802,7 +823,11 @@ function renderBanner() {
   const banner = $('#banner');
   const show = Boolean(socket) && (!state.connected || state.restarting);
   let text = '';
-  if (show && state.restarting) {
+  if (show && state.kicked) {
+    text = 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.';
+  } else if (show && state.connectError) {
+    text = `${state.connectError} Fermez les onglets du jeu dont vous n’avez plus besoin : nouvelle tentative dans quelques secondes.`;
+  } else if (show && state.restarting) {
     if (!state.session) text = 'Mise à jour du serveur. Reconnexion dans quelques secondes…';
     else if (state.room?.status === 'lobby') text = 'Mise à jour du serveur. Retour au salon dans quelques secondes…';
     else text = 'Mise à jour du serveur. La partie reprend dans quelques secondes…';
@@ -810,7 +835,7 @@ function renderBanner() {
     text = 'Connexion perdue. Reconnexion en cours…';
   }
   banner.hidden = !show;
-  banner.classList.toggle('banner--update', show && state.restarting);
+  banner.classList.toggle('banner--update', show && state.restarting && !state.kicked && !state.connectError);
   // Même texte : on n'y touche pas, pour que les lecteurs d'écran ne le relisent pas.
   if (banner.textContent !== text) banner.textContent = text;
 }
@@ -876,7 +901,9 @@ function homeView() {
   <main class="home">
     <h1 tabindex="-1">${plaque()}</h1>
     ${lost}
-    <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français.</p>
+    <p class="home__lead">Le jeu de mots croisés à plusieurs, chacun sur son écran. Créez un salon, envoyez le code à vos amis et jouez avec le dictionnaire français${
+      botLevels().length ? ', ou faites une partie contre l’ordinateur' : ''
+    }.</p>
     ${resume}
     <form class="home__form card" id="home-form" novalidate>
       ${nameField(name)}
@@ -893,10 +920,44 @@ function homeView() {
           </label>
           <button type="button" class="btn ${code ? 'btn--primary' : ''}" data-action="join">Rejoindre</button>
         </div>
+        ${soloChoice()}
       </div>
     </form>
     <button class="btn btn--link" data-action="rules">Règles du jeu</button>
   </main>`;
+}
+
+/** Niveaux proposés par le serveur ([] : l'ordinateur n'est pas disponible). */
+const botLevels = () => state.config?.botLevels ?? [];
+
+/** Dernier niveau choisi sur cet appareil, sinon « facile ». */
+function preferredLevel() {
+  const saved = load(LEVEL_KEY, localStorage);
+  const levels = botLevels();
+  return levels.includes(saved) ? saved : (levels[0] ?? '');
+}
+
+function levelOptions(selected) {
+  return botLevels()
+    .map((level) => `<option value="${esc(level)}" ${level === selected ? 'selected' : ''}>${esc(LEVEL_LABELS[level] ?? level)}</option>`)
+    .join('');
+}
+
+/** Troisième choix de l'accueil : une partie seul contre l'ordinateur, lancée tout de suite. */
+function soloChoice() {
+  if (!botLevels().length) return '';
+  return `<div class="choice choice--solo">
+          <div class="choice__text">
+            <h2>Jouer contre l’ordinateur</h2>
+            <p>Une partie seul, tout de suite. L’ordinateur joue de vrais mots du dictionnaire.</p>
+          </div>
+          <div class="choice__row">
+            <label class="field"><span>Niveau</span>
+              <select id="solo-level" name="level">${levelOptions(preferredLevel())}</select>
+            </label>
+            <button type="button" class="btn" data-action="solo">Lancer la partie</button>
+          </div>
+        </div>`;
 }
 
 /** Reprise toujours en échec (serveur injoignable ou trop sollicité) : réessayer, ou l'accueil. */
@@ -985,12 +1046,49 @@ function durationLabel(seconds) {
   return `${minutes} ${plural(minutes, 'minute', 'minutes')}`;
 }
 
+/** « Vérifier un mot pendant la partie » est autorisé (réglage absent : autorisé). */
+const wordCheckAllowed = (room) => room?.settings?.wordCheck !== false;
+
+/** Victoires de chaque joueur du salon dans les parties déjà jouées, du plus au moins. */
+function seriesTally(room) {
+  const series = room.series ?? [];
+  if (!series.length) return null;
+  const wins = new Map(room.players.map((p) => [p.id, 0]));
+  for (const result of series) {
+    for (const id of result.winnerIds) if (wins.has(id)) wins.set(id, wins.get(id) + 1);
+  }
+  const ranked = room.players
+    .map((p) => ({ name: p.name, wins: wins.get(p.id) }))
+    .sort((a, b) => b.wins - a.wins);
+  // « Alice 2 victoires · Bob 1 » : le mot n'est écrit qu'une fois, au premier.
+  const parts = ranked.map((p, i) => (i === 0 ? `${p.name} ${p.wins} ${plural(p.wins, 'victoire', 'victoires')}` : `${p.name} ${p.wins}`));
+  return { round: series.at(-1).round || series.length, played: series.length, text: parts.join(' · ') };
+}
+
+/** Ligne des manches : au salon, après une première partie ; en fin de partie, dès la deuxième. */
+function seriesLine(room, where) {
+  const tally = seriesTally(room);
+  if (!tally || (where === 'end' && tally.played < 2)) return '';
+  const head =
+    where === 'end' ? `Manche ${tally.round}` : `${tally.played} ${plural(tally.played, 'manche jouée', 'manches jouées')}`;
+  return `<p class="series">${esc(`${head} · ${tally.text}`)}</p>`;
+}
+
 function lobbyView(room) {
   const isHost = room.hostId === room.you;
   const link = `${location.origin}/?salon=${room.code}`;
   const seats = Array.from({ length: 4 }, (_, i) => {
     const p = room.players[i];
     if (!p) return `<li class="empty-seat">Place libre</li>`;
+    if (p.bot) {
+      const remove = isHost
+        ? `<button type="button" class="btn btn--quiet lobby__remove" id="remove-${esc(p.id)}" data-action="remove-bot" data-bot-id="${esc(
+            p.id,
+          )}">Retirer<span class="sr-only"> ${esc(p.name)}</span></button>`
+        : '';
+      return `<li class="is-bot"><span class="tag tag--bot">robot</span>
+      <span>${esc(p.name)}</span>${remove}</li>`;
+    }
     return `<li><span class="dot ${p.connected ? 'dot--on' : ''}" title="${p.connected ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
       <span>${esc(p.name)}</span>
       ${p.id === room.hostId ? '<span class="tag">hôte</span>' : ''}
@@ -1000,7 +1098,15 @@ function lobbyView(room) {
   const options = state.config.turnDurations
     .map((s) => `<option value="${s}" ${s === room.settings.turnSeconds ? 'selected' : ''}>${durationLabel(s)}</option>`)
     .join('');
+  const check = wordCheckAllowed(room);
   const enough = room.players.length >= 2;
+  const addBot =
+    isHost && botLevels().length && room.players.length < 4
+      ? `<div class="lobby__bot">
+          <label class="field"><span>Niveau de l’ordinateur</span><select id="bot-level">${levelOptions(preferredLevel())}</select></label>
+          <button type="button" class="btn" data-action="add-bot">Ajouter l’ordinateur</button>
+        </div>`
+      : '';
   return `
   <header class="topbar">${plaque(true)}<span class="topbar__spacer"></span>
     <button class="btn btn--quiet" data-action="rules">Règles</button>
@@ -1022,13 +1128,20 @@ function lobbyView(room) {
       </div>
       <div>
         <h2>Joueurs (${room.players.length}/4)</h2>
+        ${seriesLine(room, 'lobby')}
         <ul class="lobby__players">${seats}</ul>
+        ${addBot}
       </div>
-      <div>
+      <div class="lobby__settings">
         ${
           isHost
-            ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>`
-            : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>`
+            ? `<label class="field"><span>Temps par tour</span><select id="turn-seconds" data-keep="false">${options}</select></label>
+               <label class="field"><span>Vérifier un mot pendant la partie</span><select id="word-check" data-keep="false">
+                 <option value="oui" ${check ? 'selected' : ''}>Autorisé</option>
+                 <option value="non" ${check ? '' : 'selected'}>Interdit</option>
+               </select></label>`
+            : `<p class="hint">Temps par tour : ${durationLabel(room.settings.turnSeconds)}</p>
+               <p class="hint">Vérifier un mot pendant la partie : ${check ? 'autorisé' : 'interdit'}</p>`
         }
       </div>
       <div class="lobby__start">
@@ -1130,12 +1243,15 @@ function leaveButton(canAct, resignLabel, classes = '') {
 const footerView = (canAct) => (phoneLayout.matches ? leaveButton(canAct, 'Abandonner la partie') : '');
 
 /** Résumé lu d'un joueur : points, lettres, connexion, tour, abandon. */
+/** Ce joueur de la partie est-il l'ordinateur ? */
+const isBot = (room, id) => Boolean(room.players.find((rp) => rp.id === id)?.bot);
+
 function playerSummary(room, g, p) {
   const online = room.players.find((rp) => rp.id === p.id)?.connected;
   return [
     `${p.score} ${plural(p.score, 'point', 'points')}`,
     p.resigned ? '' : `${p.rackCount} ${plural(p.rackCount, 'lettre', 'lettres')} sur le chevalet`,
-    online ? 'en ligne' : 'hors ligne',
+    isBot(room, p.id) ? 'joueur ordinateur' : online ? 'en ligne' : 'hors ligne',
     p.id === g.currentPlayerId ? 'à son tour de jouer' : '',
     p.resigned ? 'a abandonné' : '',
   ]
@@ -1155,7 +1271,9 @@ function chipsView(room, g) {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const you = p.id === room.you;
       const classes = ['chip', p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : '', you ? 'is-you' : ''].join(' ');
-      return `<li class="${classes}"><span class="dot ${online ? 'dot--on' : ''}" aria-hidden="true"></span><span class="chip__name" aria-hidden="true">${esc(
+      // L'ordinateur : une pastille carrée à la place du point « en ligne ».
+      const dot = isBot(room, p.id) ? 'dot dot--bot' : `dot ${online ? 'dot--on' : ''}`;
+      return `<li class="${classes}"><span class="${dot}" aria-hidden="true"></span><span class="chip__name" aria-hidden="true">${esc(
         p.name,
       )}</span><span class="chip__pts" aria-hidden="true">${p.score}</span>${
         you ? '<small class="chip__you" aria-hidden="true">vous</small>' : ''
@@ -1395,8 +1513,12 @@ function scoresView(room, g) {
       const online = room.players.find((rp) => rp.id === p.id)?.connected;
       const classes = [p.id === current ? 'is-current' : '', p.resigned ? 'is-out' : ''].join(' ');
       const summary = playerSummary(room, g, p);
+      const bot = isBot(room, p.id);
+      const dot = bot
+        ? '<span class="dot dot--bot" title="Ordinateur" aria-hidden="true"></span>'
+        : `<span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>`;
       return `<li class="${classes}">
-        <span class="dot ${online ? 'dot--on' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}" aria-hidden="true"></span>
+        ${dot}
         <span class="carnet__name">${esc(p.name)}${p.id === room.you ? ' <small>(vous)</small>' : ''}</span>
         <span class="carnet__rack" title="Lettres sur le chevalet" aria-hidden="true">${p.resigned ? 'abandon' : `${p.rackCount} l.`}</span>
         <span class="carnet__pts" aria-hidden="true">${p.score}</span>
@@ -1433,15 +1555,27 @@ function tabsView(room, g) {
     }">${label}${badge}</button>`;
   }).join('');
   let panel = '';
-  if (state.tab === 'history') panel = historyView(g);
+  if (state.tab === 'history') panel = historyView(room, g);
   else if (state.tab === 'chat') panel = chatView(room);
+  else if (state.tab === 'dico') panel = dicoView(room);
   else panel = unseenView(g);
   // Sans champ à l'intérieur, le panneau reçoit lui-même le focus (pour le faire défiler).
-  const focusable = state.tab === 'chat' ? '' : ' tabindex="0"';
+  const focusable = state.tab === 'chat' || (state.tab === 'dico' && canCheckWords(room)) ? '' : ' tabindex="0"';
   return `<div class="tabs__list" role="tablist" aria-label="Informations de la partie">${list}</div><div class="tabs__panel" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}"${focusable} data-scroll="tab-${state.tab}">${panel}</div>`;
 }
 
-function historyView(g) {
+/** On peut vérifier un mot : réglage du salon, ou partie finie (le réglage ne vaut qu'en jeu). */
+const canCheckWords = (room) => room.status !== 'playing' || wordCheckAllowed(room);
+
+/** Un mot joué : un bouton qui l'ouvre dans l'onglet « Dico » quand on peut le vérifier. */
+function playedWord(room, word) {
+  if (!canCheckWords(room)) return esc(word);
+  return `<button type="button" class="history__word" data-action="check-word" data-word="${esc(word)}" aria-label="${esc(
+    `${word} : vérifier dans le dictionnaire`,
+  )}">${esc(word)}</button>`;
+}
+
+function historyView(room, g) {
   if (g.history.length === 0) {
     return '<p class="empty">Aucun coup pour l’instant. Le premier mot doit passer par l’étoile au centre du plateau.</p>';
   }
@@ -1450,7 +1584,7 @@ function historyView(g) {
     .map((e) => {
       const who = `<span class="history__who">${esc(playerName(e.playerId))}</span>`;
       if (e.type === 'play') {
-        const words = e.words.map((w) => `${esc(w.word)} <small>${w.score}</small>`).join(', ');
+        const words = e.words.map((w) => `${playedWord(room, w.word)} <small>${w.score}</small>`).join(', ');
         return `<li>${who}<span class="history__pts">+${e.score}</span><span class="history__words">${words}${
           e.bingo ? ' <span class="history__bingo">7 lettres, +50</span>' : ''
         }</span></li>`;
@@ -1466,6 +1600,69 @@ function historyView(g) {
     })
     .join('');
   return `<ol class="history">${items}</ol>`;
+}
+
+/** Onglet « Dico » : « Ce mot existe ? », puis des liens vers ses définitions. */
+function dicoView(room) {
+  if (!canCheckWords(room)) {
+    return `<p class="empty">${esc(WORD_CHECK_OFF)} L’hôte peut l’autoriser dans le salon d’attente, avant la prochaine partie.</p>`;
+  }
+  const { query, result, error, busy } = state.dico;
+  let answer = '';
+  if (busy) {
+    answer = '<p class="dico__answer">Recherche…</p>';
+  } else if (error) {
+    answer = `<p class="dico__answer dico__answer--bad">${esc(error)}</p>`;
+  } else if (result && !result.word) {
+    answer = '<p class="dico__answer">Tapez un seul mot de 2 à 15 lettres, sans espace, tiret ni apostrophe.</p>';
+  } else if (result) {
+    const links = result.valid
+      ? `<ul class="dico__links">${result.forms
+          .map(
+            (form) =>
+              `<li><a href="${esc(WIKTIONARY + encodeURIComponent(form))}" target="_blank" rel="noopener noreferrer">Définition de « ${esc(
+                form,
+              )} »<span class="sr-only"> (Wiktionnaire, nouvel onglet)</span></a></li>`,
+          )
+          .join('')}</ul><p class="hint">Les définitions s’ouvrent sur le Wiktionnaire, dans un nouvel onglet.</p>`
+      : '';
+    answer = `<p class="dico__answer ${result.valid ? 'dico__answer--ok' : 'dico__answer--bad'}"><strong>${esc(result.word)}</strong> : ${
+      result.valid ? 'accepté' : 'absent du dictionnaire'
+    }</p>${links}`;
+  }
+  return `<div class="dico">
+    <form class="dico__form" id="dico-form">
+      <label class="sr-only" for="dico-input">Mot à vérifier</label>
+      <input id="dico-input" name="word" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ce mot existe ?" value="${esc(
+        query,
+      )}">
+      <button class="btn" type="submit">Vérifier</button>
+    </form>
+    ${answer || '<p class="empty">Tapez un mot pour savoir s’il est accepté. Les accents sont facultatifs.</p>'}
+  </div>`;
+}
+
+/** Vérifie un mot auprès du serveur et affiche la réponse dans l'onglet « Dico ». */
+async function checkWord(raw) {
+  const query = String(raw ?? '').trim();
+  if (!query) {
+    state.dico = { query: '', result: null, error: 'Tapez le mot à vérifier.', busy: false };
+    render();
+    return;
+  }
+  const asked = { query, result: null, error: null, busy: true };
+  state.dico = asked;
+  render();
+  const res = await send('word:check', { word: query });
+  // Une autre recherche a pu partir entre-temps : seule la dernière compte.
+  if (state.dico !== asked) return;
+  state.dico = res.ok ? { query, result: res.result, error: null, busy: false } : { query, result: null, error: res.error, busy: false };
+  render();
+  const r = state.dico.result;
+  announce(
+    state.dico.error ??
+      (r?.word ? `${r.word} : ${r.valid ? 'accepté' : 'absent du dictionnaire'}` : 'Tapez un seul mot de 2 à 15 lettres.'),
+  );
 }
 
 function chatView(room) {
@@ -1569,17 +1766,44 @@ function endView(room, g) {
   return `<div class="end">
       <h2 id="end-title" tabindex="-1">${esc(endTitle(room, g))}</h2>
       <p class="end__reason" id="end-reason">${esc(reasons[g.end?.reason] ?? 'Partie terminée.')}</p>
+      ${seriesLine(room, 'end')}
       <ol class="ranking">${rows}</ol>
       ${highlightsView(g, highlights)}
+      ${rematchView(room)}
       <div class="end__actions">
-        ${
-          isHost
-            ? '<button class="btn btn--primary" data-action="back-to-lobby">Rejouer avec ce salon</button>'
-            : `<p class="hint">${esc(playerName(room.hostId))} peut relancer une partie dans ce salon.</p>`
-        }
+        ${isHost ? '<button class="btn" data-action="back-to-lobby">Changer les réglages</button>' : ''}
         <button class="btn" data-action="hide-end">Voir le plateau</button>
         <button class="btn btn--quiet" data-action="leave">Quitter le salon</button>
       </div>
+    </div>`;
+}
+
+/**
+ * « Revanche » : chacun se dit prêt, et la partie suivante commence quand tous les joueurs
+ * présents le sont (l'ordinateur l'est toujours). Seuls comptent les joueurs connectés.
+ */
+function rematchView(room) {
+  const present = room.players.filter((p) => !p.bot && p.connected);
+  const votes = new Set(room.rematchVotes ?? []);
+  const ready = present.filter((p) => votes.has(p.id));
+  const mine = votes.has(room.you);
+  const enough = room.players.length >= 2;
+  let hint;
+  if (!enough) {
+    hint = 'Il faut au moins deux joueurs pour une revanche : invitez quelqu’un, ou passez par le salon pour ajouter l’ordinateur.';
+  } else if (!ready.length) {
+    hint =
+      present.length > 1
+        ? 'La revanche commence quand tous les joueurs présents sont prêts.'
+        : 'La revanche commence tout de suite, avec les mêmes réglages.';
+  } else {
+    hint = `Prêts : ${listWords(ready.map((p) => p.name))} (${ready.length}/${present.length})`;
+  }
+  return `<div class="rematch">
+      <button class="btn ${mine ? '' : 'btn--primary'}" data-action="rematch" ${enough ? '' : 'disabled'} aria-describedby="rematch-hint">${
+        mine ? 'Je ne suis plus partant·e' : 'Revanche'
+      }</button>
+      <p class="hint" id="rematch-hint">${esc(hint)}</p>
     </div>`;
 }
 
@@ -2296,6 +2520,32 @@ const actions = {
   join(el) {
     submitHome(el.form, 'join');
   },
+  solo(el) {
+    submitHome(el.form, 'solo');
+  },
+  async 'add-bot'() {
+    const level = $('#bot-level')?.value ?? preferredLevel();
+    save(LEVEL_KEY, level, localStorage);
+    const res = await send('room:add-bot', { level });
+    if (!res.ok) toast(res.error, 'error');
+  },
+  async 'remove-bot'(el) {
+    const res = await send('room:remove-bot', { botId: el.dataset.botId });
+    if (!res.ok) toast(res.error, 'error');
+    // Le bouton a disparu avec la place : le focus va au bouton d'ajout, toujours là.
+    else focusQuietly($('[data-action="add-bot"]'));
+  },
+  async rematch() {
+    const res = await send('room:rematch');
+    if (!res.ok) toast(res.error, 'error');
+  },
+  'check-word'(el) {
+    // L'onglet s'ouvre avec le mot déjà saisi : checkWord le dessine (sans reprendre l'ancien
+    // contenu du champ, qui n'était pas à l'écran).
+    state.tab = 'dico';
+    checkWord(el.dataset.word);
+    focusQuietly($('#tab-dico'));
+  },
   /** Depuis la carte « Partie introuvable » : même pseudo, nouveau salon. */
   'create-again'() {
     submitHome($('#home-form'), 'create');
@@ -2555,6 +2805,9 @@ function onSubmit(event) {
   if (form.id === 'home-form') {
     event.preventDefault();
     submitHome(form, homeIntent(form));
+  } else if (form.id === 'dico-form') {
+    event.preventDefault();
+    checkWord(form.elements.word.value);
   } else if (form.id === 'chat-form') {
     event.preventDefault();
     const input = form.elements.text;
@@ -2615,6 +2868,10 @@ async function submitHome(form, intent) {
         return;
       }
       res = await send('room:join', { code, name });
+    } else if (intent === 'solo') {
+      const level = form.elements.level?.value ?? preferredLevel();
+      save(LEVEL_KEY, level, localStorage);
+      res = await send('room:solo', { name, level });
     } else {
       res = await send('room:create', { name });
     }
@@ -2635,6 +2892,13 @@ function onChange(event) {
       if (!res.ok) toast(res.error, 'error');
     });
   }
+  if (event.target.id === 'word-check') {
+    send('room:settings', { wordCheck: event.target.value === 'oui' }).then((res) => {
+      if (!res.ok) toast(res.error, 'error');
+    });
+  }
+  // Le niveau choisi est retenu sur l'appareil pour la fois suivante.
+  if (event.target.id === 'bot-level' || event.target.id === 'solo-level') save(LEVEL_KEY, event.target.value, localStorage);
   if (event.target.id === 'code') event.target.value = cleanCode(event.target.value);
 }
 
@@ -2915,6 +3179,7 @@ async function boot() {
   socket = io({ transports: ['websocket', 'polling'] });
   socket.on('connect', () => {
     state.connected = true;
+    state.connectError = null;
     resumeAttempts = 0;
     if (state.session) {
       resume(state.session.code, state.session.token, { auto: true });
@@ -2925,9 +3190,24 @@ async function boot() {
     }
     renderBanner();
   });
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
     state.connected = false;
+    // Fermeture voulue par le serveur : la même place vient d'être ouverte dans un autre onglet
+    // (le plus ancien laisse sa place). Pas de reconnexion ni de reprise automatique ici.
+    if (reason === 'io server disconnect') state.kicked = true;
     renderBanner();
+  });
+  // Connexion refusée par le serveur (trop de connexions depuis ce réseau) : le client ne
+  // réessaie pas de lui-même, on le relance un peu plus tard. Les pannes réseau, elles, sont
+  // réessayées par socket.io et gardent le bandeau habituel.
+  socket.on('connect_error', (error) => {
+    if (!error?.data?.reason) return;
+    state.connectError = error.message;
+    renderBanner();
+    clearTimeout(connectRetryTimer);
+    connectRetryTimer = setTimeout(() => {
+      if (!socket.connected && !state.kicked) socket.connect();
+    }, CONNECT_RETRY_MS);
   });
   // Le serveur va redémarrer (mise à jour) : la partie est sauvegardée et reprendra seule.
   socket.on('serveur:arret', () => {

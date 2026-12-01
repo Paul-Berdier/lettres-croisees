@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { BLANK, BOARD_SIZE, LETTERS, RACK_SIZE } from './game/constants.js';
-import { MAX_PLAYERS, TURN_DURATIONS } from './rooms.js';
+import { BOT_LEVELS, MAX_PLAYERS, SERIES_LIMIT, TURN_DURATIONS } from './rooms.js';
 
 /**
  * Sauvegarde des salons : un fichier JSON par salon, `<CODE>.json`, écrit de façon atomique
@@ -18,7 +18,9 @@ export const FORMAT = 1;
 
 /**
  * Migrations : `MIGRATIONS[n]` transforme un salon au format n en salon au format n + 1.
- * Un champ ajouté et facultatif (valeur par défaut au chargement) ne demande pas de migration.
+ * Un champ ajouté et facultatif (valeur par défaut au chargement) ne demande pas de migration :
+ * c'est le cas de l'ordinateur (`players[].bot`, jeton null), de `settings.wordCheck`, de
+ * `round` et de `series`, lus avec leur valeur par défaut dans un fichier qui ne les a pas.
  */
 export const MIGRATIONS = {};
 
@@ -76,14 +78,28 @@ export function validateRoomData(room, expectedCode) {
   const { players } = room;
   if (!Array.isArray(players) || players.length < 1 || players.length > MAX_PLAYERS) fail('nombre de joueurs invalide');
   for (const p of players) {
-    if (!isObject(p) || !isText(p.id) || !isText(p.name) || !isText(p.token)) fail('joueur invalide');
+    if (!isObject(p) || !isText(p.id) || !isText(p.name)) fail('joueur invalide');
+    // L'ordinateur n'a pas de jeton de reprise ; un humain en a toujours un.
+    if (p.bot === undefined ? !isText(p.token) : !BOT_LEVELS.includes(p.bot) || p.token !== null) fail('joueur invalide');
   }
   if (new Set(players.map((p) => p.id)).size !== players.length) fail('joueur en double');
-  if (new Set(players.map((p) => p.token)).size !== players.length) fail('jeton de reprise en double');
+  const tokens = players.filter((p) => p.bot === undefined).map((p) => p.token);
+  if (new Set(tokens).size !== tokens.length) fail('jeton de reprise en double');
 
   if (!STATUSES.includes(room.status)) fail('état du salon invalide');
   if (room.settings !== undefined && (!isObject(room.settings) || !TURN_DURATIONS.includes(room.settings.turnSeconds))) {
     fail('durée de tour invalide');
+  }
+  if (room.settings?.wordCheck !== undefined && typeof room.settings.wordCheck !== 'boolean') {
+    fail('réglage de vérification des mots invalide');
+  }
+  if (room.round !== undefined && !(Number.isInteger(room.round) && room.round >= 0)) fail('numéro de partie invalide');
+  if (room.series !== undefined) {
+    const valid =
+      Array.isArray(room.series) &&
+      room.series.length <= SERIES_LIMIT &&
+      room.series.every((r) => isObject(r) && Array.isArray(r.winnerIds) && isObject(r.scores));
+    if (!valid) fail('résultats des parties invalides');
   }
   if (room.chat !== undefined && !Array.isArray(room.chat)) fail('discussion invalide');
   if (room.turnRemainingMs != null && !Number.isFinite(room.turnRemainingMs)) fail('temps de tour invalide');
