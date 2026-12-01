@@ -1,6 +1,6 @@
 // Accessibilité et rendu par régions : focus, plateau au clavier, annonces, boîtes de dialogue,
 // classement final, petits écrans, contrastes et contraste élevé de Windows.
-import { test, expect, currentPage, rackLetters, cell } from './helpers.js';
+import { test, expect, currentPage, rackLetters, cell, captureSocket } from './helpers.js';
 
 const isDesktop = (testInfo) => testInfo.project.name === 'Desktop Chrome';
 
@@ -20,38 +20,6 @@ async function tabOntoBoard(page) {
   await lastTopbarButton.focus();
   await page.keyboard.press('Tab');
   await expect(page.locator('#board')).toBeFocused();
-}
-
-/**
- * Garde une référence au socket du client (window.__socket) et au dernier état reçu
- * (window.__lastState), puis recharge la page : le joueur reprend sa place dans la partie.
- */
-async function captureSocket(page) {
-  await page.addInitScript(() => {
-    let real;
-    Object.defineProperty(window, 'io', {
-      configurable: true,
-      get() {
-        return (
-          real &&
-          ((...args) => {
-            const socket = real(...args);
-            window.__socket = socket;
-            socket.on('state', (view) => {
-              window.__lastState = view;
-            });
-            return socket;
-          })
-        );
-      },
-      set(value) {
-        real = value;
-      },
-    });
-  });
-  await page.reload();
-  await expect(page.locator('.tile--rack')).toHaveCount(7);
-  await expect.poll(() => page.evaluate(() => Boolean(window.__lastState?.game))).toBe(true);
 }
 
 /**
