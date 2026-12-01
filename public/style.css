@@ -2006,7 +2006,10 @@ kbd {
   color: var(--chalk);
 }
 
+/* --toast-dir : sens d'arrivée des notifications (1 : du bas, -1 : du haut), lu par les
+   animations. Ancrées en bas de l'écran, elles montent ; en haut (téléphone), elles descendent. */
 .toasts {
+  --toast-dir: 1;
   position: fixed;
   left: 50%;
   bottom: 16px;
@@ -2018,11 +2021,13 @@ kbd {
   pointer-events: none;
 }
 
+/* Coup adverse et messages du jeu : une plaque d'émail, dans les deux thèmes. */
 .toast {
+  position: relative;
   padding: 12px 16px;
   border-radius: var(--r-m);
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--enamel);
+  color: var(--chalk);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
   font-weight: 500;
   animation: toast-in 180ms ease-out;
@@ -2046,6 +2051,7 @@ kbd {
   gap: 2px;
   width: 100%;
   border: 0;
+  border-left: 4px solid var(--ocre);
   background: var(--enamel);
   color: #fff;
   text-align: left;
@@ -2063,6 +2069,19 @@ kbd {
   from {
     opacity: 0;
     translate: 0 8px;
+  }
+}
+
+/* Partie sur grand écran : les notifications se posent au bas de la colonne de droite (sur
+   les onglets), jamais sur le plateau, le chevalet ni les actions. « body > » : passées dans
+   une boîte de dialogue ouverte, elles gardent leur place habituelle, centrées. */
+@media (min-width: 901px) {
+  body:has(> #app .game) > .toasts {
+    left: auto;
+    right: max(16px, calc((100% - 1280px) / 2 + 16px));
+    translate: none;
+    width: 360px;
+    bottom: 16px;
   }
 }
 
@@ -2256,7 +2275,9 @@ kbd {
     padding: 6px 10px;
   }
 
+  /* Accueil, salon et boîtes de dialogue : en haut de l'écran, loin du clavier. */
   .toasts {
+    --toast-dir: -1;
     top: calc(8px + env(safe-area-inset-top));
     bottom: auto;
   }
@@ -2394,6 +2415,44 @@ kbd {
   .actions .btn--primary {
     flex-basis: 100%;
     min-width: 0;
+  }
+
+  /* En partie, une seule notification à la fois, sur une ligne, posée sous le bandeau s'il
+     reste la place, sinon juste au-dessus (--toast-bottom, mesuré par le script) : elle ne
+     cache ni les scores, ni le chevalet, ni « Jouer ». */
+  body:has(> #app .game__dock) > .toasts {
+    --toast-dir: 1;
+    top: auto;
+    bottom: var(--toast-bottom, calc(var(--dock-h, 200px) + 6px));
+  }
+
+  body:has(> #app .game__dock) > .toasts > .toast {
+    animation-name: toast-in;
+  }
+
+  body:has(> #app .game__dock) > .toasts > .toast:not(:last-child) {
+    display: none;
+  }
+
+  body:has(> #app .game__dock) > .toasts > .toast:not(.toast--chat) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-block: var(--sp-2);
+  }
+
+  /* « À vous de jouer. » reste lu, mais la ligne du tour l'affiche déjà. */
+  .toast__turn {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

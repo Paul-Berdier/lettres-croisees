@@ -154,13 +154,21 @@ const letterValue = (letter) => state.config.letters[letter]?.value ?? 0;
 
 /**
  * Notification passagère. Avec `onClick`, c'est un bouton (seul cas cliquable : un message de
- * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher.
+ * la discussion, qui ouvre l'onglet) ; `action` dit en petit ce que fait le toucher. `suffix`
+ * (« À vous de jouer. ») suit le texte dans son propre élément : il est toujours lu, mais le
+ * téléphone ne l'affiche pas, la ligne du tour le dit déjà.
  */
-function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
+function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix } = {}) {
   const box = $('#toasts');
   const el = document.createElement(onClick ? 'button' : 'div');
   el.className = `toast toast--${kind}`;
-  el.textContent = text;
+  el.textContent = text || suffix?.trim() || '';
+  if (suffix && text) {
+    const turn = document.createElement('span');
+    turn.className = 'toast__turn';
+    turn.textContent = suffix;
+    el.append(turn);
+  }
   if (onClick) {
     el.type = 'button';
     if (action) {
@@ -176,8 +184,28 @@ function toast(text, kind = 'info', ms = 3600, { onClick, action } = {}) {
   }
   box.append(el);
   while (box.children.length > 3) box.firstElementChild.remove();
+  placeToasts(box, el);
   setTimeout(() => el.remove(), ms);
   return el;
+}
+
+/**
+ * Partie sur téléphone et tablette : la notification ne cache ni le plateau ni le bandeau du
+ * joueur. Elle se pose sous le bandeau s'il reste la place en bas de l'écran, sinon juste
+ * au-dessus (--toast-bottom, lu par style.css). Mesuré à chaque notification : le bandeau n'est
+ * collé au bas de l'écran que si la page dépasse.
+ */
+function placeToasts(box, el) {
+  const dock = box.parentElement === document.body ? $('#app .game__dock') : null;
+  if (!dock) {
+    box.style.removeProperty('--toast-bottom');
+    return;
+  }
+  const { top, bottom } = dock.getBoundingClientRect();
+  const room = el.getBoundingClientRect().height + 12;
+  let offset = 6;
+  if (innerHeight - bottom < room && top > 0) offset = innerHeight - top + 6;
+  box.style.setProperty('--toast-bottom', `${Math.round(offset)}px`);
 }
 
 function send(event, payload = {}) {
@@ -374,10 +402,14 @@ function onState(view) {
   const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0 };
   const turnBack = !wasMyTurn && isMyTurn() && Boolean(previous?.game) && !startedNow;
 
-  // Le coup adverse et « À vous de jouer » tiennent dans une seule notification.
+  // Le coup adverse et « À vous de jouer » tiennent dans une seule notification : le texte
+  // lu reste « Bob joue MOT : 12 points. À vous de jouer. ».
   const lines = feedback.entries.map(describeEntry);
-  if (turnBack) lines.push(`${lines.pop() ?? ''} À vous de jouer.`.trim());
-  for (const line of lines) toast(line, 'info');
+  if (turnBack && !lines.length) lines.push('');
+  lines.forEach((line, i) => {
+    const last = i === lines.length - 1;
+    toast(line, 'info', 3600, turnBack && last ? { suffix: ' À vous de jouer.' } : {});
+  });
   if (feedback.taken) {
     toast(
       feedback.taken > 1

@@ -288,24 +288,89 @@ test('ordinateur : à la souris, la case visée reste celle sous le pointeur', a
   await expect(cell(me, 7, 7).locator('.tile--pending')).toBeVisible();
 });
 
-test('téléphone : un seul message après le coup adverse, en haut, loin du chevalet', async ({ openRoom }, testInfo) => {
+/** Boîte d'un élément dans la fenêtre ({ left, right, top, bottom }), ou null. */
+const rectOf = (page, selector) =>
+  page.evaluate((s) => {
+    const el = document.querySelector(s);
+    if (!el) return null;
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return { left, right, top, bottom };
+  }, selector);
+
+/** Les notifications affichées (visibles) de la page. */
+const visibleToasts = (page) =>
+  page.locator('#toasts .toast').evaluateAll((toasts) =>
+    toasts
+      .filter((t) => t.checkVisibility())
+      .map((t) => {
+        const { left, right, top, bottom } = t.getBoundingClientRect();
+        return { left, right, top, bottom, text: t.textContent };
+      }),
+  );
+
+// Changement voulu : le message se pose désormais au-dessus du bandeau du joueur (ou dessous
+// s'il reste la place), et non plus en haut de l'écran. Le texte lu ne change pas.
+test('téléphone : un seul message après le coup adverse, au-dessus du bandeau, loin du chevalet', async ({ openRoom }, testInfo) => {
   phoneOnly(testInfo);
   const { host, guest } = await openRoom();
   const pages = [host.page, guest.page];
   const me = await currentPage(pages);
   const other = otherOf(pages, me);
-  await other.setViewportSize({ width: 375, height: 667 });
 
-  const [first, second] = await playTwoLetters(me);
+  // Premier coup vu en 375 × 667, deuxième (joué par l'autre) vu en 320 × 568.
+  for (const [player, viewer, size] of [
+    [me, other, [375, 667]],
+    [other, me, [320, 568]],
+  ]) {
+    await setSize([viewer], size);
+    // Le message de son propre coup est parti : il ne reste que celui du coup adverse.
+    const toasts = viewer.locator('#toasts .toast');
+    await expect(toasts).toHaveCount(0);
+    const [first, second] = player === me ? await playTwoLetters(player) : await playTwoLettersBelow(player);
+    await expect(viewer.locator('.turn--mine')).toBeVisible();
+    await expect(toasts).toHaveCount(1);
+    await expect(toasts).toHaveText(new RegExp(`joue [A-Z]*${first}${second}[A-Z]* : \\d+ points?\\. À vous de jouer\\.$`));
+    const shown = await visibleToasts(viewer);
+    expect(shown, `${size.join('×')} : une seule notification visible`).toHaveLength(1);
+    const [toastBox] = shown;
+    const l = await layout(viewer);
+    const label = size.join('×');
+    expect(boxesIntersect(toastBox, l.rack), `${label} : message sur le chevalet`).toBe(false);
+    expect(boxesIntersect(toastBox, l.play), `${label} : message sur « Jouer »`).toBe(false);
+    expect(boxesIntersect(toastBox, await rectOf(viewer, '.topbar__chips')), `${label} : message sur les scores`).toBe(false);
+    if (size[0] === 375) expect(boxesIntersect(toastBox, await rectOf(viewer, '#board')), `${label} : message sur le plateau`).toBe(false);
+  }
+});
+
+/** Deuxième coup : deux lettres sous la case centrale (le mot passe par une lettre posée). */
+async function playTwoLettersBelow(page) {
+  const letters = await page
+    .locator('.tile--rack:not(.tile--blank) .tile__l')
+    .evaluateAll((nodes) => nodes.map((n) => n.textContent));
+  await cell(page, 8, 7).click();
+  await page.keyboard.press(' ');
+  await page.keyboard.press(letters[0]);
+  await page.keyboard.press(letters[1]);
+  await expect(page.locator('.preview--ok')).toBeVisible();
+  await page.locator('[data-action="play"]').click();
+  await expect(page.locator('.turn--mine')).toHaveCount(0);
+  return letters.slice(0, 2);
+}
+
+test('ordinateur : le message du coup adverse ne cache ni le plateau, ni le chevalet, ni les actions', async ({ openRoom }, testInfo) => {
+  desktopOnly(testInfo);
+  const { host, guest } = await openRoom();
+  const pages = [host.page, guest.page];
+  const me = await currentPage(pages);
+  const other = otherOf(pages, me);
+  await setSize([other], [1280, 800]);
+  await playTwoLetters(me);
   await expect(other.locator('.turn--mine')).toBeVisible();
-  const toasts = other.locator('#toasts .toast');
-  await expect(toasts).toHaveCount(1);
-  await expect(toasts).toHaveText(new RegExp(`joue ${first}${second} : \\d+ points?\\. À vous de jouer\\.$`));
-  const toast = await toasts.boundingBox();
-  const toastBox = { left: toast.x, right: toast.x + toast.width, top: toast.y, bottom: toast.y + toast.height };
-  const l = await layout(other);
-  expect(boxesIntersect(toastBox, l.rack), 'message sur le chevalet').toBe(false);
-  expect(boxesIntersect(toastBox, l.play), 'message sur « Jouer »').toBe(false);
+  const shown = await visibleToasts(other);
+  expect(shown).toHaveLength(1);
+  for (const selector of ['#board', '.actions', '#rack']) {
+    expect(boxesIntersect(shown[0], await rectOf(other, selector)), `message sur ${selector}`).toBe(false);
+  }
 });
 
 test('téléphone : un message reçu s’affiche, et le toucher ouvre la discussion', async ({ openRoom }, testInfo) => {
