@@ -52,6 +52,11 @@ const answers = async (origin) => {
   }
 };
 
+// Le serveur charge le vrai dictionnaire avant d'écouter : quelques secondes sur une machine
+// au repos, bien plus quand les autres processus de test l'occupent. Même délai que le serveur
+// principal (webServer.timeout, playwright.config.js).
+const STARTUP_MS = 30_000;
+
 /** Lance e2e/server.js avec ce dossier de sauvegarde, et attend qu'il réponde. */
 async function startServer(stateDir, testInfo) {
   const port = portFor(testInfo);
@@ -64,7 +69,7 @@ async function startServer(stateDir, testInfo) {
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
   child.stderr.on('data', (chunk) => (output += chunk));
-  for (let i = 0; i < 100; i++) {
+  for (const deadline = Date.now() + STARTUP_MS; Date.now() < deadline; ) {
     if (child.exitCode !== null) throw new Error(`serveur arrêté au démarrage :\n${output}`);
     if (await answers(origin)) return child;
     await delay(100);
@@ -121,7 +126,7 @@ test.describe('redémarrage du serveur', () => {
   };
 
   test('mise à jour du serveur : bandeau, puis la partie reprend seule, plateau et chevalets intacts', async ({ newPlayer }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000); // deux démarrages du serveur (STARTUP_MS chacun au plus)
     const dir = newDir();
     server = await startServer(dir, testInfo);
     const { host, guest } = await openRoom(newPlayer);
@@ -161,7 +166,7 @@ test.describe('redémarrage du serveur', () => {
   });
 
   test('partie perdue au redémarrage : un message qui reste, et la place oubliée', async ({ newPlayer }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000); // deux démarrages du serveur (STARTUP_MS chacun au plus)
     server = await startServer(newDir(), testInfo);
     const { code, host, guest } = await openRoom(newPlayer, { hostName: 'Alice' });
     const page = host.page;
