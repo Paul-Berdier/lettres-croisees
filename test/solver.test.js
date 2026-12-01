@@ -320,7 +320,11 @@ function midGameBoard(seed = 5) {
   return board;
 }
 
-test('générer les coups avec deux jokers en milieu de partie prend moins de 250 ms', (t) => {
+// Sous `npm run coverage`, l'instrumentation de V8 ralentit le générateur de 3 à 4 fois :
+// le seuil mesure alors l'instrumentation, pas le solveur. On garde un filet large.
+const BUDGET_MS = process.env.NODE_V8_COVERAGE ? 1000 : 250;
+
+test(`générer les coups avec deux jokers en milieu de partie prend moins de ${BUDGET_MS} ms`, (t) => {
   const board = midGameBoard();
   assert.ok(board.flat().filter(Boolean).length >= 25);
   const rack = [...'??EAIRN'];
@@ -336,7 +340,7 @@ test('générer les coups avec deux jokers en milieu de partie prend moins de 25
   const median = timings[2];
   const summary = `médiane ${median.toFixed(0)} ms (${timings.map((ms) => ms.toFixed(0)).join(', ')})`;
   t.diagnostic(summary);
-  assert.ok(median < 250, summary);
+  assert.ok(median < BUDGET_MS, summary);
 });
 
 test('le chevalet ne pose jamais plus de sept lettres', () => {

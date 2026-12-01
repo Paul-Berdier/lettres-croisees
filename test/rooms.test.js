@@ -159,9 +159,9 @@ test('la création de salons est limitée par client', () => {
 
 test('un pseudo invisible ou trompeur est refusé ou nettoyé', () => {
   assert.throws(() => cleanName('​​'), /pseudo/);
-  assert.throws(() => cleanName('‮'), /pseudo/);
+  assert.throws(() => cleanName('\u202E'), /pseudo/);
   assert.throws(() => cleanName('!!!'), /lettre ou un chiffre/);
-  assert.equal(cleanName('Bo​b‮'), 'Bob');
+  assert.equal(cleanName('Bo​b\u202E'), 'Bob');
   assert.equal(cleanName('Ｂｏｂ'), 'Bob');
 });
 
