@@ -31,8 +31,11 @@ const DEFAULT_EXCLUSIONS = [
   'CC', 'CF', 'CG', 'CH', 'CL', 'CM', 'DG', 'DL', 'DM', 'KG', 'KM', 'MG', 'MS',
   // Abréviations typographiques
   'DEP', 'DIV', 'EME', 'ETC', 'MIN', 'PH', 'VAR',
-  // Abréviations typographiques que seule la liste de base donne, sans confirmation d'une
-  // source libre : « fig. » (figure), « janv. », « juill. », « lat. » (latin), « réf. », « men. »
+  // Abréviations typographiques que la liste de base donne comme mots : « fig. » (figure),
+  // « janv. », « juill. », « lat. » (latin), « réf. », « men. ». Grammalecte refuse fig, janv,
+  // lat et réf comme abréviations (note abty). Le Wiktionnaire donne aussi « fig » et « réf »
+  // comme apocopes familières (figurine, référence) : le refus de Grammalecte l'emporte, et
+  // scripts/build-lexiques.mjs écarte aussi leurs pluriels FIGS et RÉFS.
   'FIG', 'JANV', 'JUILL', 'LAT', 'REF', 'MEN',
   // Fragments d'élision : « jusqu' » et « lorsqu' » ne s'écrivent jamais seuls
   'JUSQU', 'LORSQU',
@@ -115,9 +118,18 @@ const HASH = 0x23;
  * lignes, ni tableau des mots (le lexique du Wiktionnaire dépasse le million de lignes).
  * Chaque ligne est décodée à part : une graphie gardée (accents de lookup) ne retient
  * pas en mémoire tout le texte dont elle serait une sous-chaîne.
+ * Un fichier présent mais illisible (tronqué, corrompu) arrête le chargement avec une
+ * erreur qui le nomme : mieux vaut un serveur qui ne démarre pas qu'un dictionnaire amputé.
  */
 function* gzWords(file) {
-  const bytes = gunzipSync(readFileSync(file));
+  let bytes;
+  try {
+    bytes = gunzipSync(readFileSync(file));
+  } catch (error) {
+    throw new Error(`${path.basename(file)} illisible (fichier .gz corrompu ? voir data/SOURCES.md) : ${error.message}`, {
+      cause: error,
+    });
+  }
   let start = 0;
   while (start < bytes.length) {
     let end = bytes.indexOf(NEWLINE, start);

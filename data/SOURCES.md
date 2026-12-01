@@ -8,13 +8,13 @@ dictionnaire officiel des compétitions (ODS) n'est pas libre : il n'est pas uti
 | Fichier | Source | Licence | Mots ajoutés |
 | --- | --- | --- | --- |
 | paquet npm `an-array-of-french-words` | liste « Letterpress » de Loren Brichter | CC0 1.0 (paquet MIT) | 311 509 (base) |
-| `data/grammalecte-mots.txt.gz` | Lexique Grammalecte 7.7 | MPL-2.0 | + 97 656 |
+| `data/grammalecte-mots.txt.gz` | Lexique Grammalecte 7.7 | MPL-2.0 | + 97 655 |
 | `data/morphalou-mots.txt.gz` | Morphalou 3.1 (ATILF) | LGPL-LR | + 227 524 |
-| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 670 769 |
+| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 669 953 |
 
 « Mots ajoutés » compte les mots normalisés qu'un fichier apporte en plus des lignes
 précédentes, dans l'ordre de chargement. Avec `ajouts.txt`, `retraits.txt` et les
-exclusions par défaut, le dictionnaire compte 1 307 429 mots, contre 311 524 avec la liste
+exclusions par défaut, le dictionnaire compte 1 306 614 mots, contre 311 528 avec la liste
 de base seule.
 
 ## Licences
@@ -37,13 +37,13 @@ de base seule.
 ## Vocabulaire courant de l'adversaire ordinateur
 
 `coreWords()` (dans `src/dictionary.js`) ne parcourt que la liste de base, `ajouts.txt`
-et le lexique Grammalecte, soit 409 154 mots. L'adversaire ordinateur est construit sur
+et le lexique Grammalecte, soit 409 157 mots. L'adversaire ordinateur est construit sur
 ce seul vocabulaire (`createBot` dans `src/app.js`, appelé par `src/server.js`) : il ne
 joue jamais une forme rare que seuls Morphalou ou le Wiktionnaire donnent
 (« désébourifferai », « redémasclâmes ») ; les joueurs, eux, peuvent les poser, et
 l'arbitre les accepte. Au démarrage, le serveur affiche les deux tailles (« Dictionnaire
-chargé : 1 307 429 mots, dont 409 154 de vocabulaire courant », puis « Ordinateur prêt :
-409 154 mots »).
+chargé : 1 306 614 mots, dont 409 157 de vocabulaire courant », puis « Ordinateur prêt :
+409 157 mots »).
 
 ## Chaque fichier absent est ignoré
 
@@ -114,7 +114,11 @@ Mme), sigle (`sig`), symbole (`symb` : km, kg, h) et formule chimique ; les form
 n'existent que suivies de « -je » (`1isg` : « aimè-je », « dussé-je ») et le
 sous-dictionnaire `X` (formes non validées). La note `abr` n'est pas un motif de refus :
 elle marque aussi de vrais mots (radio, auto, pro). Un mot que Grammalecte refuse ainsi
-est aussi refusé dans Morphalou et le Wiktionnaire.
+est aussi refusé dans Morphalou et le Wiktionnaire, et dans le Wiktionnaire ses flexions
+partent avec lui, sauf si elles ont leur propre entrée ou un autre lemme : FIGS et RÉFS
+avec FIG et RÉF (abréviations typographiques pour Grammalecte, apocopes familières de
+figurine et de référence pour le Wiktionnaire), ANTIS et MULTIS avec les préfixes ANTI et
+MULTI, DALS avec DAL (symbole du décalitre), soit 7 mots de jeu.
 
 ### Morphalou
 
@@ -130,12 +134,31 @@ Garde les entrées françaises en minuscules et les formes de leurs tableaux de 
 suffixe, locution-phrase et proverbe ; les entrées classées abréviation, sigle, acronyme,
 lettre supérieure, langage SMS, faute d'orthographe (« guetto »), faute volontaire
 (« mourirai »), terme non standard (« disgression ») ou français inclusif (« lecteurice »,
-« toustes » ; « iel » est accepté parce que Grammalecte le donne) ; les sens d'argot
+« toustes ») ; les sens d'argot
 Internet, hapax, termes extrêmement rares, graphies d'avant 1835 (« giraffe »),
 contractions de l'oral (« chépa »), noms de lettres (« bé » comme nom de la lettre B),
 gentilés de communes (« crozetier ») ; les graphies qui ne sont que des variantes
 (« connection »), et les conjugaisons non standard des verbes en -uire (« traduîmes »).
 Une abréviation qui est aussi une apocope prononcée (« coloc », « palu ») reste.
+
+**Français inclusif hors catégorie.** Le Wiktionnaire ne range pas toutes les formes
+inclusives dans ses catégories. Une entrée est aussi écartée, avec ses formes, quand une de
+ses définitions en fait une forme neutre : néopronom (entrée « pronom » dont la définition
+parle de personnes non-binaires, de genre inconnu ou « sans distinction de genre » :
+ELLEUX et ELLUI, ILELLE) ou double flexion d'un nom (« sans préjuger de son genre »,
+« Personne de genre indéterminé », « Personne non-binaire qui… » : ÉDITEURICE,
+CHANTEUREUSE). Les formes neutres des tableaux de flexion (« éditeurice » dans celui
+d'« éditeur ») étaient déjà ignorées. Les mots qui parlent de ces personnes restent
+(ENBY, NÉOPRONOM), comme les homographes qui ont un autre sens (COLLAIRE, relatif au cou ;
+MENESTRE, potage ; CAUZ, mesure ancienne). YOUTUBAIRE, forme neutre de youtubeur sans
+mention de ce genre, est dans `data/retraits.txt`. IEL est accepté parce que Grammalecte le
+donne ; comme le Wiktionnaire n'en est plus une seconde source, la règle des mots courts
+l'écarterait, et il est donc dans `data/ajouts.txt`.
+
+**Préfixe re- répété.** Les mots dont le préfixe re- est répété trois fois ou plus,
+donnés par plaisanterie (RERERECOMMENCER, « commencer quatre fois » ; REREREREGARDER,
+REREREREFAIRE), sont écartés avec leurs formes : 3 lemmes, 59 mots de jeu. Les mots à
+double préfixe restent (RERÉGLER, REREFAIRE).
 
 Les fautes sont reconnues à leur glose, même quand le Wiktionnaire ne les range pas parmi
 les fautes : « Orthographe non conventionnelle de rattraper » (rattrapper), « Graphie
@@ -183,21 +206,41 @@ de sérieux), DACODAC (familier, popularisé par le doublage du film) et NADSAT 
 l'argot) restent aussi. BRITVA, que le Wiktionnaire ne rattache qu'au russe, est retiré
 par `data/retraits.txt`.
 
-**Mots formés sur une marque.** Les noms de marque sont refusés comme noms propres
-(GOOGLE, FACEBOOK…) ; par cohérence, les mots formés sur les marques Google, Qwant et
-Picasa, que seul le Wiktionnaire donne, le sont aussi : GOOGLER, GOOGLISER, QWANTER,
-PICASER, les autres mots de ces familles (GOOGLEUR, GOOGLABLE, DÉGOOGLISER, QWANTISER…) et
-toutes leurs formes. La liste `WIKTIONNAIRE_BRAND_LEMMAS` de `scripts/build-lexiques.mjs`
-nomme ces lemmes (32 entrées du Wiktionnaire) ; leurs formes partent avec eux, comme pour
-tout lemme écarté. Elle nomme des lemmes et non des débuts de mots : PICASSER (cri du
-pivert) et ses dérivés restent. Ce choix ne vise pas les mots tirés d'une marque devenue
-nom commun (SCOTCHER, KLAXONNER, KARCHÉRISER). Les mots tirés d'autres marques
-(TWITTAIT, FACEBOOKER, UBÉRISER, INSTAGRAMMABLE) restent pour l'instant, certains étant
-entrés dans l'usage (UBÉRISATION est dans Grammalecte) ; pour écarter une autre famille,
-ajouter ses lemmes à cette liste et reconstruire les fichiers.
+**Mots formés sur un nom de logiciel ou de service en ligne.** Ces noms sont refusés comme
+noms propres (GOOGLE, FACEBOOK, NETFLIX…) ; par cohérence, les mots que seul le
+Wiktionnaire forme sur eux le sont aussi, avec toutes leurs formes : Google (GOOGLER,
+GOOGLISER, GOOGLEUR, DÉGOOGLISER…), Qwant (QWANTER), Picasa (PICASER), Facebook
+(FACEBOOKER, FACEBOOKIEN), TikTok (TIKTOKER, TIKTOKISER), WhatsApp (WHATSAPPER),
+Snapchat (SNAPCHATTER), Skype (SKYPER), Netflix (NETFLIXISER), Airbnb (AIRBNBISER),
+AirDrop (AIRDROPER), BlaBlaCar (BLABLACARISTE), Twitch (TWITCHOSPHÈRE) et Photoshop
+(PHOTOSHOPER). La liste `WIKTIONNAIRE_BRAND_LEMMAS` de `scripts/build-lexiques.mjs` nomme
+ces lemmes (74) ; leurs formes partent avec eux, comme pour tout lemme écarté. Elle nomme
+des lemmes et non des débuts de mots : PICASSER (cri du pivert) et ses dérivés restent.
 
-Ces deux règles (décembre 2026) retirent 837 graphies du fichier du Wiktionnaire,
-soit 794 mots de jeu ; les fichiers de Grammalecte et de Morphalou n'en sont pas changés.
+La règle est une liste fermée, et non une règle générale sur les marques. Restent :
+- les familles dont Grammalecte donne déjà un mot, entrées dans l'usage : Instagram
+  (INSTAGRAMEUR ; INSTAGRAMMER et INSTAGRAMMABLE restent), YouTube (YOUTUBEUR), Twitter
+  (TWEET, TWEETER ; TWITTAIT et TWITTOS restent, seul l'infinitif TWITTER part, comme
+  homographe d'un nom propre, voir plus bas), Uber (UBÉRISATION ; UBÉRISER reste) ;
+- les mots tirés d'une marque devenue nom commun (SCOTCHER, KLAXONNER, KARCHÉRISER,
+  SOPALINER, KLEENEXISER) ;
+- les mots tirés d'autres marques (TIPIAKER, FLUNCHER, LANCÔMISER) et les verbes formés
+  sur un nom de lieu ou de personne (IRLANDISER, HOLLYWOODISER, SARKOZYSER, MACRONISER).
+  Cette dérivation est courante en français et aucune règle sûre ne sépare ces verbes des
+  mots établis : une règle sur l'étymologie (« de la marque… », « Dérivé de <nom propre> »)
+  toucherait plusieurs centaines de lemmes du seul Wiktionnaire, parmi lesquels ZUMBA,
+  GRANOLA, CHAMALLOW, KARCHÉRISER ou HAUSSMANNISER.
+
+Pour écarter une autre famille, ajouter ses lemmes à cette liste et reconstruire les
+fichiers.
+
+Les règles nadsat et des marques Google, Qwant et Picasa (décembre 2026) ont retiré 837
+graphies du fichier du Wiktionnaire, soit 794 mots de jeu. Les règles suivantes (français
+inclusif hors catégorie, préfixe re- répété, autres logiciels et services en ligne,
+flexions des mots refusés par Grammalecte) en retirent 866 de plus, soit 821 mots de jeu :
+745 pour les logiciels et services en ligne, 59 pour le préfixe re- répété, 10 pour le
+français inclusif (YOUTUBAIRE compris) et 7 flexions de mots refusés par Grammalecte. Le
+fichier de Morphalou n'en est pas changé ; celui de Grammalecte perd IEL (voir plus haut).
 
 ### Règles entre sources
 
@@ -218,7 +261,12 @@ soit 794 mots de jeu ; les fichiers de Grammalecte et de Morphalou n'en sont pas
 
   Une courte liste de noms communs, `PROPER_NOUN_HOMOGRAPH_ALLOWED`, échappe à la règle :
   RIAD, CLARET, SANGO, CHAMORRO, PURIM, TRÂLÉE, WALHALLA, SART, STRÉLITZ, PÉRIÉGÈSE, FÈVRE,
-  CHAOUCHE, KIKOU. La règle écarte 4 787 graphies (3 120 homographes et 1 667 flexions ;
+  CHAOUCHE, KIKOU, et deux noms communs que Grammalecte n'écrit qu'en capitales, comme
+  sigles (note `sig`) : COVID (apocope de Covid-19) et ZAD (zone à défendre), dont les
+  dérivés COVIDÉ, COVIDIEN et ZADISTE étaient déjà acceptés. COVIDS et ZADS reviennent avec
+  eux ; ZAD, mot de 3 lettres d'une seule source, est dans `data/ajouts.txt`, comme SMIC et
+  SMICS (SMICARD est accepté), que le Wiktionnaire range parmi les acronymes. La règle
+  écarte 4 776 graphies (3 113 homographes et 1 663 flexions ;
   « googlé » et ses formes partent désormais avec googler, voir plus haut), contre 6 409
   avant ces précisions : les conjugaisons perdues avec leur infinitif
   (3 210 formes de 1 534 lemmes : hayer, holder, farmer, moller…) et ces noms communs
@@ -233,7 +281,7 @@ soit 794 mots de jeu ; les fichiers de Grammalecte et de Morphalou n'en sont pas
 Mots de 2 lettres acceptés (80) : AA AH AI AN AS AU AY BE BI BU CA CE CI DA DE DO DU EH EN
 ES ET EU EX FA FI GO HA HE HI HO IF IL IN JE KA LA LE LI LU MA ME MI MU NA NE NI NO NU OC
 OH OK OM ON OR OS OU PI PU QI RA RE RI RU SA SE SI SU TA TE TU UD UN US UT VA VE VU WU XI
-YO. Mots de 3 lettres : 588.
+YO. Mots de 3 lettres : 589.
 
 ## Mots composés
 
@@ -251,12 +299,16 @@ ou « weekend ».
   une modification.
 - Quelques abréviations de la liste de base sont toujours retirées par le code
   (`DEFAULT_EXCLUSIONS` dans `src/dictionary.js`), par exemple ETC, PH, MIN, KG ou CM, les
-  abréviations typographiques qu'aucune source libre ne confirme (FIG, JANV, JUILL, LAT,
-  REF, MEN) et les fragments d'élision JUSQU et LORSQU. Pour en autoriser une, il faut la
-  retirer de cette liste : un ajout dans `data/ajouts.txt` ne suffit pas.
+  abréviations typographiques FIG, JANV, JUILL, LAT, RÉF et MEN, et les fragments
+  d'élision JUSQU et LORSQU. Grammalecte refuse FIG, JANV, LAT et RÉF comme abréviations ;
+  le Wiktionnaire donne aussi FIG et RÉF comme apocopes familières (figurine, référence),
+  mais le refus de Grammalecte l'emporte, pluriels compris (FIGS, RÉFS). Pour en autoriser
+  une, il faut la retirer de cette liste : un ajout dans `data/ajouts.txt` ne suffit pas.
+- `data/ajouts.txt` donne aussi quelques mots courants que les règles écarteraient : IEL,
+  SMIC, SMICS et ZAD (voir plus haut).
 - `data/retraits.txt` retire aussi quelques mots isolés des lexiques : des fautes
   (VIENDEZ, JOURNALS), de l'anglais non francisé (BECAUSE, WHAT), des fragments latins
-  et italiens (DEI, PIU) et BRITVA (nadsat).
+  et italiens (DEI, PIU), BRITVA (nadsat) et YOUTUBAIRE (français inclusif).
 
 Les listes `test/fixtures/mots-acceptes.txt`, `mots-modernes.txt` et `mots-refuses.txt`
 protègent le dictionnaire : `npm test` échoue et nomme les mots concernés si une

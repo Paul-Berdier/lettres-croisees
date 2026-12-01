@@ -24,6 +24,17 @@ tofu
 fan
 bio
 
+# Mots courants que les règles des lexiques écarteraient : sigles devenus noms communs
+# (covid, zad : PROPER_NOUN_HOMOGRAPH_ALLOWED ; zad, smic : data/ajouts.txt) et « iel »
+# (data/ajouts.txt, règle des mots courts)
+covid
+covids
+zad
+zads
+smic
+smics
+iel
+
 # Orthographe rectifiée de 1990
 ognon
 nénufar
@@ -83,3 +94,17 @@ picasser
 picassure
 karchériser
 scotcher
+# Familles de marques dont Grammalecte donne déjà un mot (instagrameur, youtubeur, ubérisation)
+instagrammer
+youtubeur
+ubériser
+
+# Voisins des règles du français inclusif et du préfixe re- répété, qui restent : un autre
+# sens (« collaire », relatif au cou ; « menestre », potage ; « cauz », mesure ancienne), un mot
+# qui parle de ces personnes (« enby ») et les mots à double préfixe re-
+collaire
+menestre
+cauz
+enby
+rerégler
+rerefaire

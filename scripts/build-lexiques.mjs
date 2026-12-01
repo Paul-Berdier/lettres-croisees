@@ -98,9 +98,11 @@ export const SOURCES = {
       'noms propres, symboles, lettres, préfixes, suffixes, locutions, abréviations, sigles, ' +
       'langage SMS, argot Internet, fautes d’orthographe, termes non standards, formes du ' +
       'français inclusif, graphies anciennes, noms de lettres, gentilés de localités, variantes, ' +
-      'vocabulaire nadsat de L’Orange mécanique, mots formés sur les marques Google, Qwant et ' +
-      'Picasa, formes de lemmes écartés, formes refusées par le filtre Grammalecte, homographes de ' +
-      'noms propres absents des autres sources, mots de 2 ou 3 lettres absents des autres sources',
+      'vocabulaire nadsat de L’Orange mécanique, mots formés sur des noms de logiciels et de ' +
+      'services en ligne (Google, Facebook, TikTok…), mots au préfixe re- répété trois fois, ' +
+      'formes de lemmes écartés, formes refusées par le filtre Grammalecte et leurs flexions, ' +
+      'homographes de noms propres absents des autres sources, mots de 2 ou 3 lettres absents ' +
+      'des autres sources',
   },
 };
 
@@ -481,12 +483,49 @@ export const WIKTIONNAIRE_EXCLUDED_SENSE_CATEGORIES = [
 const NADSAT_GLOSS = /^\(nadsat\)/i;
 const NADSAT_ETYMOLOGY = /orange mécanique|\bnadsat\b/i;
 /**
- * Mots formés sur les noms de marque Google, Qwant (moteurs de recherche) et Picasa (logiciel
- * de photos), que le jeu refuse comme noms propres : googler, googliser, qwanter, picaser et
- * les autres mots de ces familles, que seul le Wiktionnaire donne. Comme pour tout lemme
- * écarté, leurs formes (conjugaisons, pluriels, féminins) partent avec eux. La liste nomme
- * des lemmes, pas des débuts de mots : « picasser » (cri du pivert) et ses dérivés restent.
- * Les mots tirés d'une marque devenue nom commun (scotcher, klaxonner, karchériser) restent.
+ * Formes du français inclusif que le Wiktionnaire ne range dans aucune catégorie « inclusif »,
+ * reconnues à leur glose :
+ * - néopronoms (entrées « pronom ») : « elleux » et « ellui » (« … faisant référence à des
+ *   personnes non-binaires »), « ilelle » (« … sans distinction de genre ») ;
+ * - doubles flexions et formes neutres de noms : « éditeurice » (« Personne qui imprime…,
+ *   sans préjuger de son genre », « Personne non-binaire qui imprime… »), « chanteureuse »
+ *   (« Personne de genre indéterminé — homme, femme ou non-binaire — qui chante »).
+ * Un seul sens ainsi défini écarte toute l'entrée, et ses formes avec elle : les autres sens
+ * d'« éditeurice » ne répètent pas la mention. Les mots qui parlent de ces personnes ne sont
+ * pas visés : « enby » (« Personne non-binaire. »), « néopronom » (un nom, pas un pronom).
+ * « iel » reste accepté, parce que Grammalecte le donne ; seule source de ce mot de 3 lettres,
+ * il serait écarté par requireSecondSourceForShortWords et figure donc dans data/ajouts.txt.
+ * Les formes neutres des tableaux
+ * (« éditeurice » dans celui d'« éditeur », étiquette « neuter ») sont déjà ignorées :
+ * « neuter » n'est pas dans FORM_TAGS.
+ */
+const INCLUSIVE_PRONOUN_GLOSS = /^pronom\b[^.;]*?(?:non[- ]binaires?|sans distinction de genre|genres?(?:\(s\))? inconnus?)/iu;
+const INCLUSIVE_NOUN_GLOSS = /sans préjuger de (?:son|leur) genre|^personne (?:de genre indéterminé|non[- ]binaires? qui)/iu;
+const isInclusiveEntry = (entry) =>
+  (entry.senses ?? []).some((sense) => {
+    const gloss = sense.glosses?.[0] ?? '';
+    return INCLUSIVE_NOUN_GLOSS.test(gloss) || (entry.pos === 'pron' && INCLUSIVE_PRONOUN_GLOSS.test(gloss));
+  });
+/**
+ * Mots au préfixe re- répété trois fois ou plus, que le Wiktionnaire donne par plaisanterie :
+ * « rererecommencer » (« commencer quatre fois »), « rerereregarder », « rerererefaire ».
+ * Ils partent avec leurs formes. Les mots à double préfixe restent (« rerégler », « rerefaire »).
+ */
+export const REPEATED_RE_PREFIX = /^(?:r[eé]){3}/;
+/**
+ * Mots formés sur des noms de logiciels et de services en ligne, que le jeu refuse comme noms
+ * propres (GOOGLE, FACEBOOK, NETFLIX), et que seul le Wiktionnaire donne : googler, qwanter,
+ * picaser, facebooker, tiktoker, whatsapper, photoshoper, skyper… Comme pour tout lemme écarté,
+ * leurs formes (conjugaisons, pluriels, féminins) partent avec eux. La liste nomme des lemmes,
+ * pas des débuts de mots : « picasser » (cri du pivert) et ses dérivés restent.
+ * Restent aussi :
+ * - les familles dont Grammalecte donne déjà un mot, entrées dans l'usage : Instagram
+ *   (instagrameur), YouTube (youtubeur), Twitter (tweet, tweeter), Uber (ubérisation) ;
+ * - les mots tirés d'une marque devenue nom commun (scotcher, klaxonner, karchériser,
+ *   sopaliner, kleenexiser) ;
+ * - les mots tirés d'autres marques (tipiaker, fluncher) et les verbes formés sur un nom de
+ *   lieu ou de personne (irlandiser, hollywoodiser, sarkozyser), dérivation courante du
+ *   français qu'aucune règle sûre ne sépare des mots établis (pasteuriser, haussmannien).
  */
 export const WIKTIONNAIRE_BRAND_LEMMAS = [
   // Google
@@ -494,11 +533,29 @@ export const WIKTIONNAIRE_BRAND_LEMMAS = [
   'googloter', 'googletraduire', 'gougueler', 'gougueuler', 'googueuliser', 'dégoogler',
   'dégoogliser', 'dégooglifier', 'dégoogleliser', 'dégoogoliser', 'dégoogueuliser', 'googleur',
   'googlage', 'googlable', 'googleable', 'googlisation', 'dégooglisation', 'googlisme',
-  'googlewhack', 'gougueule', 'gougueulage',
+  'googlewhack', 'gougueule', 'gougueulage', 'autogoogliser', 'ingooglable', 'regoogler',
+  'regoogliser', 'regoogleliser',
   // Qwant
   'qwanter', 'qwantiser',
   // Picasa
   'picaser',
+  // Facebook
+  'facebooker', 'défacebooker', 'refacebooker', 'facebookeur', 'facebookien', 'facebookienne',
+  'facebookiser', 'facebookisation', 'facebookiste',
+  // TikTok
+  'tiktoker', 'tiktokeur', 'tiktokeuse', 'tiktokiser', 'tiktokocène',
+  // WhatsApp
+  'whatsapper', 'whatsappéro',
+  // Snapchat
+  'snapchat', 'snapchater', 'snapchatter', 'snapchateur', 'snapchateuse', 'resnapchater',
+  'resnapchatter',
+  // Skype
+  'skyper', 'reskyper', 'skypero', 'skypéro',
+  // Netflix, Airbnb, AirDrop, BlaBlaCar, Twitch
+  'netflixiser', 'airbnbiser', 'airdroper', 'blablacariste', 'blablacareur', 'blablacareuse',
+  'twitchosphère',
+  // Photoshop
+  'photoshoper', 'photoshopper', 'rephotoshoper', 'rephotoshopper',
 ];
 /** Étiquettes libres (raw_tags) de sens qui écartent le sens. */
 const EXCLUDED_RAW_TAGS = new Set([
@@ -759,6 +816,11 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
       raise(lemmaClass, word, CLASS.excluded);
       continue;
     }
+    if (REPEATED_RE_PREFIX.test(word)) {
+      drop(report, 'entrée au préfixe re- répété');
+      raise(lemmaClass, word, CLASS.excluded);
+      continue;
+    }
     const categories = categoryNames(entry);
     const apocope = categories.includes(WIKTIONNAIRE_APOCOPE_CATEGORY);
     const entryCategory = entry.tags?.includes('abbreviation')
@@ -769,6 +831,11 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
         );
     if (entryCategory) {
       drop(report, `entrée « ${entryCategory} »`);
+      raise(lemmaClass, word, CLASS.excluded);
+      continue;
+    }
+    if (isInclusiveEntry(entry)) {
+      drop(report, 'entrée forme du français inclusif');
       raise(lemmaClass, word, CLASS.excluded);
       continue;
     }
@@ -851,12 +918,25 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
     if (value < 0 && !(finalClass.get(word) > CLASS.excluded)) drop(report, 'graphies : forme d’un lemme sans entrée retenue');
     raise(finalClass, word, value);
   }
+  // Une graphie que Grammalecte refuse (abréviation, sigle…) est écartée, et ses flexions
+  // avec elle : « figs » et « réfs » partent avec « fig » et « réf » (abréviations
+  // typographiques pour Grammalecte, apocopes familières pour le Wiktionnaire). Une flexion
+  // qui a sa propre entrée, un autre lemme ou un verbe reste.
+  const vetoedLemmasOnly = (word) => {
+    if (ownOthers.has(word) || ownVerbs.has(word) || verbForms.has(word)) return false;
+    const lemmas = [lemmasOf.get(word) ?? []].flat();
+    return lemmas.length > 0 && lemmas.every((lemma) => veto.has(lemma));
+  };
   const forms = new Set();
   const variants = new Set();
   for (const [word, value] of finalClass) {
     if (value <= CLASS.excluded) continue;
     if (veto.has(word)) {
       drop(report, 'graphies : refusées par Grammalecte');
+      continue;
+    }
+    if (vetoedLemmasOnly(word)) {
+      drop(report, 'graphies : flexions d’un mot refusé par Grammalecte');
       continue;
     }
     if (value === CLASS.variant) {
@@ -883,11 +963,14 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
  * Sango ; chamorro, nom de famille Chamorro), fête juive (purim), « une trâlée de gens »
  * (Tralee, en Irlande), paradis d'Odin (walhalla), essart (sart), soldat moscovite
  * (strélitz), guide de voyage antique (périégèse), ouvrier des salines (fèvre), employé de
- * service au Maroc (chaouche), salut familier (kikou ; prénom Kikou).
+ * service au Maroc (chaouche), salut familier (kikou ; prénom Kikou). Deux noms communs
+ * aussi, que Grammalecte n'écrit qu'en capitales comme sigles (note « sig ») : la maladie
+ * (covid, apocope de Covid-19) et la zone à défendre (zad), dont les dérivés covidé,
+ * covidien et zadiste sont acceptés.
  */
 export const PROPER_NOUN_HOMOGRAPH_ALLOWED = [
-  'chamorro', 'chaouche', 'claret', 'fèvre', 'kikou', 'périégèse', 'purim', 'riad', 'sango', 'sart',
-  'strélitz', 'trâlée', 'walhalla',
+  'chamorro', 'chaouche', 'claret', 'covid', 'fèvre', 'kikou', 'périégèse', 'purim', 'riad', 'sango',
+  'sart', 'strélitz', 'trâlée', 'walhalla', 'zad',
 ];
 
 /**

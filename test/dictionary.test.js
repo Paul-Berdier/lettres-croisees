@@ -173,6 +173,22 @@ test('readGzWordFile : fichier absent, commentaires et lignes vides', () => {
   assert.equal(warned.length, 1);
 });
 
+test('un lexique tronqué arrête le chargement avec une erreur en français qui le nomme', () => {
+  const whole = gzipSync('# Licence : LGPL-LR\n' + 'désâmer\n'.repeat(2000));
+  const dir = tempDataDir({ [MORPHALOU_FILE]: whole.subarray(0, Math.floor(whole.length / 2)) });
+  const truncated = (error) => {
+    assert.match(error.message, /^morphalou-mots\.txt\.gz illisible \(fichier \.gz corrompu \? voir data\/SOURCES\.md\) : /);
+    assert.equal(error.cause?.code, 'Z_BUF_ERROR');
+    return true;
+  };
+  assert.throws(() => readGzWordFile(path.join(dir, MORPHALOU_FILE), silent), truncated);
+  // Au démarrage du serveur : pas de dictionnaire amputé, le chargement échoue.
+  assert.throws(() => loadDictionary({ dataDir: dir, logger: silent }), truncated);
+  // Un fichier qui n'est pas du gzip est nommé de la même façon.
+  writeFileSync(path.join(dir, MORPHALOU_FILE), 'pas du gzip');
+  assert.throws(() => loadDictionary({ dataDir: dir, logger: silent }), /^Error: morphalou-mots\.txt\.gz illisible/);
+});
+
 test('LEXICONS : Grammalecte, Morphalou puis Wiktionnaire ; seul Grammalecte est courant', () => {
   assert.deepEqual(LEXICONS, [
     { file: GRAMMALECTE_FILE, core: true },

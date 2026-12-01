@@ -54,7 +54,10 @@ accents, de 2 à 15 lettres, conjugaisons et pluriels compris) :
 Le code du jeu reste sous licence MIT ; chaque liste de mots garde sa propre licence, dans
 son propre fichier, avec son texte dans `data/licences/`. Les noms propres, prénoms, sigles,
 symboles, unités, abréviations, préfixes, lettres et fautes d'orthographe sont écartés, comme
-les mots formés sur une marque (GOOGLER) et l'argot inventé pour L'Orange mécanique.
+les formes du français inclusif, l'argot inventé pour L'Orange mécanique et les mots formés
+sur des noms de logiciels et de services en ligne (GOOGLER, FACEBOOKER, TIKTOKER : liste
+fermée). Les mots tirés d'autres marques ou de noms de personnes (UBÉRISER, SARKOZYSER)
+restent : voir [`data/SOURCES.md`](data/SOURCES.md).
 L'arbitre accepte tous les mots ; l'adversaire ordinateur ne joue que le vocabulaire courant
 (liste de base, ajouts et Grammalecte : environ 409 000 mots, `coreWords()`).
 

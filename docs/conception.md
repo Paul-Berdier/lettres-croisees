@@ -57,24 +57,27 @@ réunit quatre listes libres, chacune dans son propre fichier et sous sa propre 
 | Liste | Licence | Mots apportés |
 | --- | --- | --- |
 | `an-array-of-french-words` (paquet npm, liste de base) | CC0 (paquet MIT) | 311 509 |
-| `data/grammalecte-mots.txt.gz` (Grammalecte 7.7) | MPL-2.0 | + 97 656 |
+| `data/grammalecte-mots.txt.gz` (Grammalecte 7.7) | MPL-2.0 | + 97 655 |
 | `data/morphalou-mots.txt.gz` (Morphalou 3.1, ATILF) | LGPL-LR | + 227 524 |
-| `data/wiktionnaire-mots.txt.gz` (Wiktionnaire, via kaikki.org) | CC BY-SA 4.0 | + 670 769 |
+| `data/wiktionnaire-mots.txt.gz` (Wiktionnaire, via kaikki.org) | CC BY-SA 4.0 | + 669 953 |
 
 - **Forme de jeu.** Chaque graphie est normalisée : majuscules, accents retirés
   (É → E, Œ → OE), 2 à 15 lettres, sans tiret, apostrophe ni chiffre. Noms propres,
-  sigles, unités, abréviations, fautes, mots formés sur une marque et argot de
-  L'Orange mécanique sont écartés à la fabrication des fichiers
+  sigles, unités, abréviations, fautes, formes du français inclusif, argot de
+  L'Orange mécanique et mots formés sur des noms de logiciels et de services en ligne
+  (liste fermée : Google, Facebook, TikTok, WhatsApp, Netflix… ; les mots tirés d'autres
+  marques ou de noms de personnes restent, voir `data/SOURCES.md`) sont écartés à la
+  fabrication des fichiers
   (`scripts/build-lexiques.mjs`, outil de mainteneur qui ne tourne pas sur Railway) ;
   `DEFAULT_EXCLUSIONS` (`src/dictionary.js`), `data/ajouts.txt` et
-  `data/retraits.txt` ajustent le résultat : 1 307 429 mots.
+  `data/retraits.txt` ajustent le résultat : 1 306 614 mots.
 - **Chargement fichier par fichier** (`src/dictionary.js`). Au démarrage, la liste de
   base puis chaque `.txt.gz` présent sont lus l'un après l'autre : un seul fichier
   décompressé en mémoire à la fois, parcouru ligne par ligne sans tableau des mots,
   versé dans un seul `Set`. Un fichier absent est signalé une fois et ignoré. Environ
   3,8 s, 142 Mo de tas JavaScript et 345 Mo de mémoire résidente pour le serveur complet.
 - **Vocabulaire courant de l'ordinateur.** `coreWords()` ne parcourt que la liste de
-  base, les ajouts et Grammalecte (409 154 mots, en tête du `Set`). L'ordinateur est
+  base, les ajouts et Grammalecte (409 157 mots, en tête du `Set`). L'ordinateur est
   construit sur ce seul vocabulaire (`createBot`, `src/app.js`) : il ne joue jamais une
   forme rare de Morphalou ou du Wiktionnaire (« redémasclâmes »), que l'arbitre
   (`has`) accepte pourtant quand un joueur la pose.
@@ -100,11 +103,16 @@ réunit quatre listes libres, chacune dans son propre fichier et sous sa propre 
 
 - **Générateur de coups** (`src/game/solver.js`, algorithme d'Appel et Jacobson) :
   arbre du vocabulaire courant construit une fois au démarrage (environ 787 000
-  nœuds, 11 Mo, une centaine de millisecondes). Mesuré sur trois parties ordinateur
-  contre ordinateur (75 tours) : médiane 1 ms, au pire 7 ms ; deux jokers en milieu
-  de partie : 55 à 110 ms. Le calcul se fait
+  nœuds, 11 Mo, une centaine de millisecondes). Mesuré avec cet arbre sur douze parties
+  ordinateur contre ordinateur (378 tours) : médiane sous 1 ms, au pire 20 ms environ.
+  Deux jokers en milieu de partie (84 plateaux réels, 5 chevalets, 420 positions) :
+  médiane 20 ms, 70 ms avec le chevalet le plus riche (??EAIRN), un cas sur vingt
+  au-delà de 100 ms, et jusqu'à 200 ms environ. Le calcul se fait
   dans le minuteur du salon, jamais dans un gestionnaire de requête ; un coup
-  préparé en plus de 150 ms est signalé dans le journal.
+  préparé en plus de 150 ms est signalé dans le journal. Ce signalement est attendu
+  de temps en temps (moins d'une position à deux jokers sur cent) : le calcul, fait
+  après le délai de 1,2 à 2,5 s que l'ordinateur prend avant de jouer, l'allonge
+  alors de 0,2 s au plus.
 - **Niveaux** (`src/game/bot.js`) : « fort » joue le meilleur coup (un joker
   seulement s'il rapporte 15 points de plus), « moyen » un coup entre 55 % et 85 %
   du meilleur, « facile » un mot court parmi les coups moyens. Sans coup, il

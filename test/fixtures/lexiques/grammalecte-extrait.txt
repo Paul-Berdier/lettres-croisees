@@ -37,3 +37,5 @@ id	fid	Flexion	Lemme	Étiquettes	Métagraphe (β)	Metaphone2	Notes	Sémantique	�
 27	27	bō	bō	nom mas inv						*	1
 28	28	œuf	œuf	nom mas sg						*	1
 29	29	Twitter	Twitter	npr mas inv						*	1
+30	30	fig	fig	nom fem inv			abty			*	1
+31	31	Covid	Covid	nom epi inv			sig			*	1

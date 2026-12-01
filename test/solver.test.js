@@ -7,9 +7,11 @@ import { analyzeMove, createBoard, isBoardEmpty } from '../src/game/move.js';
 import { seededRandom } from '../src/game/random.js';
 import { createSolver } from '../src/game/solver.js';
 import { chooseMove } from '../src/game/bot.js';
+import { createBot } from '../src/app.js';
 
 // Liste de base seule : les scores attendus ci-dessous ne doivent pas bouger quand les
-// lexiques de data/ sont reconstruits (le vocabulaire de l'ordinateur est testé dans bot.test.js).
+// lexiques de data/ sont reconstruits (le vocabulaire de l'ordinateur est testé dans bot.test.js ;
+// la vitesse de son arbre, à la fin de ce fichier).
 const dictionary = loadDictionary({ lexicons: [], logger: { warn() {} } });
 const solver = createSolver(dictionary.words());
 
@@ -330,15 +332,16 @@ function midGameBoard(seed = 5) {
 // le seuil mesure alors l'instrumentation, pas le solveur. On garde un filet large.
 const BUDGET_MS = process.env.NODE_V8_COVERAGE ? 1000 : 250;
 
-test(`générer les coups avec deux jokers en milieu de partie prend moins de ${BUDGET_MS} ms`, (t) => {
+/** Médiane de cinq générations avec deux jokers sur le plateau de milieu de partie. */
+function assertFastWithTwoBlanks(t, generator) {
   const board = midGameBoard();
   assert.ok(board.flat().filter(Boolean).length >= 25);
   const rack = [...'??EAIRN'];
-  solver.generate(board, rack); // échauffement du compilateur
+  generator.generate(board, rack); // échauffement du compilateur
   const timings = [];
   for (let i = 0; i < 5; i++) {
     const started = performance.now();
-    const moves = solver.generate(board, rack);
+    const moves = generator.generate(board, rack);
     timings.push(performance.now() - started);
     assert.ok(moves.length > 1000);
   }
@@ -347,6 +350,18 @@ test(`générer les coups avec deux jokers en milieu de partie prend moins de ${
   const summary = `médiane ${median.toFixed(0)} ms (${timings.map((ms) => ms.toFixed(0)).join(', ')})`;
   t.diagnostic(summary);
   assert.ok(median < BUDGET_MS, summary);
+}
+
+test(`générer les coups avec deux jokers en milieu de partie prend moins de ${BUDGET_MS} ms`, (t) => {
+  assertFastWithTwoBlanks(t, solver);
+});
+
+test(`avec l’arbre du serveur (vocabulaire courant), deux jokers prennent aussi moins de ${BUDGET_MS} ms`, (t) => {
+  // Même plateau et même chevalet, avec le générateur que le serveur construit (createBot de
+  // src/app.js) : son arbre, plus grand que celui de la liste de base, est un peu plus lent.
+  const bot = createBot(loadDictionary({ logger: { warn() {} } }));
+  assert.ok(bot.solver.nodeCount > solver.nodeCount, `${bot.solver.nodeCount} nœuds`);
+  assertFastWithTwoBlanks(t, bot.solver);
 });
 
 test('le chevalet ne pose jamais plus de sept lettres', () => {

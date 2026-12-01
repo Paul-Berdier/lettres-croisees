@@ -134,6 +134,25 @@ reconduissent
 lecteurice
 toustes
 
+# Formes du français inclusif que le Wiktionnaire ne classe pas comme telles : néopronoms et
+# doubles flexions reconnus à leur glose (scripts/build-lexiques.mjs) ; youtubaire dans
+# data/retraits.txt
+elleux
+ellui
+ilelle
+éditeurice
+éditeurices
+chanteureuse
+chanteureuses
+youtubaire
+youtubaires
+
+# Préfixe re- répété trois fois ou plus, par plaisanterie (scripts/build-lexiques.mjs)
+rererecommencer
+rerereregarder
+rerererefaire
+rerererefaisons
+
 # Fautes et variantes que le Wiktionnaire est seul à donner (gloses « Orthographe non
 # conventionnelle de », « Graphie alternative à … non-approuvée », « Variante orthographique
 # du nom », « Faute de prononciation et d’orthographe de », « Orthographe parfois rencontrée
@@ -172,6 +191,10 @@ réf
 men
 jusqu
 lorsqu
+# Pluriels que le Wiktionnaire donne pour les apocopes « fig » et « réf » : refusés avec le
+# singulier, que Grammalecte refuse (scripts/build-lexiques.mjs)
+figs
+réfs
 
 # Fragments latins et italiens (data/retraits.txt)
 dei
@@ -196,7 +219,7 @@ brossater
 britva
 britvas
 
-# Mots formés sur les marques Google, Qwant et Picasa, refusées comme noms propres
+# Mots formés sur des noms de logiciels et de services en ligne, refusés comme noms propres
 # (WIKTIONNAIRE_BRAND_LEMMAS de scripts/build-lexiques.mjs), avec leurs formes
 googler
 googlerai
@@ -211,3 +234,17 @@ qwantons
 qwantiser
 picaser
 picasait
+facebooker
+facebookait
+facebookien
+tiktoker
+tiktokiser
+whatsapper
+snapchatter
+skyper
+netflixiser
+airbnbiser
+airdroper
+photoshoper
+photoshopé
+blablacariste

@@ -151,17 +151,18 @@ test('Grammalecte : étiquettes, notes, formes en « -je » et sous-dictionnaire
     'aimer', 'aimé', 'big', 'courriel', 'maison', 'maisons', 'pst', 'radio', 'sept', 'ud', 'wu', 'œuf',
   ]);
   // Veto : refusé par une étiquette ou une note et gardé par aucune autre ligne.
-  assert.deepEqual(sorted(veto), ['anti', 'etc', 'km', 'qu']);
-  assert.deepEqual(sorted(properNouns), ['google', 'paris', 'paul', 'twitter']);
+  assert.deepEqual(sorted(veto), ['anti', 'etc', 'fig', 'km', 'qu']);
+  // « Covid » (note sig) est un nom propre au sens de la règle des homographes.
+  assert.deepEqual(sorted(properNouns), ['covid', 'google', 'paris', 'paul', 'twitter']);
   // Lieux, marques (npr) et personnes (prn) : les seuls qui écartent aussi un infinitif.
   assert.deepEqual(sorted(verbVetoNouns), ['google', 'paris', 'paul', 'twitter']);
   assert.ok(capitalised.has('bahaméen') && capitalised.has('kwh'));
   assert.ok(lemmaPos.get('aimer').has('v'));
-  assert.equal(report.rows, 29);
+  assert.equal(report.rows, 31);
   assert.deepEqual(Object.fromEntries(report.dropped), {
-    majuscule: 6,
+    majuscule: 7,
     'note symb': 1,
-    'note abty': 2,
+    'note abty': 3,
     'étiquette err': 1,
     'étiquette pfx': 1,
     'forme suivie de « -je » (1isg)': 1,
@@ -187,16 +188,28 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
   const { veto } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
   const result = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto });
   assert.deepEqual(sorted(result.forms), [
-    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'charlot', 'coloc', 'crick', 'cricks',
-    'croziflette', 'dacodac', 'désébouriffer', 'désébourifferai', 'ej', 'interpeler', 'interpellent',
-    'interpeller', 'interpèlent', 'maison', 'maisons', 'mollait', 'moller', 'paul', 'pauls', 'picasser',
-    'redémascler', 'redémasclâmes', 'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes',
-    'twittait', 'twitter', 'wikipédia', 'wikipédiait', 'wikipédier', 'wu', 'yo',
+    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'charlot', 'coloc', 'covid', 'covids',
+    'crick', 'cricks', 'croziflette', 'dacodac', 'désébouriffer', 'désébourifferai', 'ej', 'enby',
+    'interpeler', 'interpellent', 'interpeller', 'interpèlent', 'maison', 'maisons', 'mollait', 'moller',
+    'néopronom', 'paul', 'pauls', 'picasser', 'redémascler', 'redémasclâmes', 'rerégler', 'riad', 'riads',
+    'scoot', 'streetball', 'traduire', 'traduisîmes', 'twittait', 'twitter', 'wikipédia', 'wikipédiait',
+    'wikipédier', 'wu', 'yo', 'éditeur', 'éditeurs',
   ]);
-  // Marques (WIKTIONNAIRE_BRAND_LEMMAS) : googler et picaser partent avec leurs formes ;
-  // « picasser » (cri du pivert) n'est pas visé.
-  assert.ok(WIKTIONNAIRE_BRAND_LEMMAS.includes('googler') && WIKTIONNAIRE_BRAND_LEMMAS.includes('picaser'));
-  for (const form of ['googler', 'googlerai', 'googlé', 'picaser', 'picasait']) assert.ok(!result.forms.has(form), form);
+  // Logiciels et services en ligne (WIKTIONNAIRE_BRAND_LEMMAS) : googler, picaser et facebooker
+  // partent avec leurs formes ; « picasser » (cri du pivert) n'est pas visé.
+  for (const lemma of ['googler', 'picaser', 'facebooker']) assert.ok(WIKTIONNAIRE_BRAND_LEMMAS.includes(lemma), lemma);
+  for (const form of ['googler', 'googlerai', 'googlé', 'picaser', 'picasait', 'facebooker', 'facebookait']) {
+    assert.ok(!result.forms.has(form), form);
+  }
+  // Préfixe re- répété trois fois : « rererecommencer » part avec ses formes, « rerégler » reste.
+  for (const form of ['rererecommencer', 'rererecommençait']) assert.ok(!result.forms.has(form), form);
+  // Français inclusif reconnu à la glose : toute l'entrée « éditeurice » (un sens « sans
+  // préjuger de son genre » suffit) et le néopronom « elleux », avec les formes de leurs
+  // tableaux (« ellui ») ; la forme neutre du tableau d'« éditeur » est ignorée. « enby » et
+  // « néopronom » (des noms) restent.
+  for (const form of ['éditeurice', 'éditeurices', 'elleux', 'ellui']) assert.ok(!result.forms.has(form), form);
+  // Refus de Grammalecte : « fig » (abréviation typographique) part, et son pluriel avec lui.
+  for (const form of ['fig', 'figs']) assert.ok(!result.forms.has(form), form);
   // Nadsat : glose « (nadsat) » (moloko), ou néologisme d'une entrée dont l'étymologie cite
   // L'Orange mécanique (bratchni), avec leurs formes. « charlot » garde son sens courant ;
   // « dacodac », familier et non marqué néologisme, reste.
@@ -224,7 +237,9 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
     'autre langue': 1,
     majuscule: 7,
     'nature prefix': 1,
-    'entrée formée sur une marque': 2,
+    'entrée formée sur une marque': 3,
+    'entrée au préfixe re- répété': 1,
+    'entrée forme du français inclusif': 2,
     'sens nadsat (L’Orange mécanique)': 2,
     injouable: 1,
     'lettre étrangère': 1,
@@ -237,7 +252,8 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
     'sens « Français moderne d’avant 1835 »': 1,
     'sens nom de lettre': 1,
     'sens gentilé de localité': 2,
-    'graphies : refusées par Grammalecte': 1,
+    'graphies : refusées par Grammalecte': 2,
+    'graphies : flexions d’un mot refusé par Grammalecte': 1,
     'graphies : variantes seulement': 5,
   })) {
     assert.equal(dropped[reason], count, reason);
@@ -279,10 +295,13 @@ test('règles entre sources : homographes de noms propres, puis mots courts', as
   // conjugaisons d'un infinitif écarté (« twittait ») ; un infinitif homographe d'un simple nom
   // de famille du Wiktionnaire (« moller », Möller) et ses conjugaisons ; un mot de
   // PROPER_NOUN_HOMOGRAPH_ALLOWED (« riad », prénom Riad) et son pluriel.
-  for (const form of ['wikipédier', 'wikipédiait', 'bahaméen', 'twittait', 'moller', 'mollait', 'riad', 'riads']) {
+  // « covid » (Covid, sigle de Grammalecte) et son pluriel restent aussi.
+  for (const form of [
+    'wikipédier', 'wikipédiait', 'bahaméen', 'twittait', 'moller', 'mollait', 'riad', 'riads', 'covid', 'covids',
+  ]) {
     assert.ok(results.wiktionnaire.forms.has(form), form);
   }
-  assert.ok(PROPER_NOUN_HOMOGRAPH_ALLOWED.includes('riad'));
+  for (const word of ['riad', 'covid', 'zad']) assert.ok(PROPER_NOUN_HOMOGRAPH_ALLOWED.includes(word), word);
 
   requireSecondSourceForShortWords(results, BASE);
   assert.deepEqual(results.grammalecte.report.shortDropped, ['big']);
@@ -381,11 +400,11 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
     [GRAMMALECTE_FILE]: ['aimé', 'aimer', 'courriel', 'maison', 'maisons', 'œuf', 'pst', 'radio', 'sept', 'ud', 'wu'],
     [MORPHALOU_FILE]: ['aimé', 'aimer', 'désâmer', 'désâmez', 'maison', 'maisons', 'ud', 'wu', 'yo'],
     [WIKTIONNAIRE_FILE]: [
-      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'charlot', 'coloc', 'croziflette',
-      'dacodac', 'désébouriffer', 'désébourifferai', 'interpèlent', 'interpeler', 'interpellent',
-      'interpeller', 'maison', 'maisons', 'mollait', 'moller', 'picasser', 'redémasclâmes', 'redémascler',
-      'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes', 'twittait', 'wikipédiait',
-      'wikipédier', 'wu', 'yo',
+      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'charlot', 'coloc', 'covid', 'covids',
+      'croziflette', 'dacodac', 'désébouriffer', 'désébourifferai', 'éditeur', 'éditeurs', 'enby',
+      'interpèlent', 'interpeler', 'interpellent', 'interpeller', 'maison', 'maisons', 'mollait', 'moller',
+      'néopronom', 'picasser', 'redémasclâmes', 'redémascler', 'rerégler', 'riad', 'riads', 'scoot',
+      'streetball', 'traduire', 'traduisîmes', 'twittait', 'wikipédiait', 'wikipédier', 'wu', 'yo',
     ],
   };
   for (const [file, words] of Object.entries(expected)) {
@@ -402,19 +421,22 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
   }
 
   const report = log.lines.join('\n');
-  assert.match(report, /Lignes lues : 29\. Formes gardées : 11/);
+  assert.match(report, /Lignes lues : 31\. Formes gardées : 11/);
   assert.match(report, /forme suivie de « -je » \(1isg\) : 1/);
   assert.match(report, /Homographes de noms propres écartés \(6\), par exemple : crick cricks paul pauls twitter wikipédia/);
-  assert.match(report, /entrée formée sur une marque : 2/);
+  assert.match(report, /entrée formée sur une marque : 3/);
+  assert.match(report, /entrée au préfixe re- répété : 1/);
+  assert.match(report, /entrée forme du français inclusif : 2/);
+  assert.match(report, /graphies : flexions d’un mot refusé par Grammalecte : 1/);
   assert.match(report, /sens nadsat \(L’Orange mécanique\) : 2/);
   assert.match(report, /Dont flexions d'un nom ou d'un adjectif écarté : 2\./);
   assert.match(report, /Variantes gardées comme graphies rectifiées de 1990 : 1\./);
   assert.match(report, /Mots courts écartés faute d'une deuxième source \(1\) : big/);
   assert.match(report, /Nouveaux mots de 2 lettres \(3\) : UD WU YO/);
   assert.match(report, /Mots ajoutés au dictionnaire par ce lexique \(après les précédents\) : 7 ; total : 12\./);
-  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 29 mots (BINGE pour binge et bingé).
+  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 36 mots (BINGE pour binge et bingé).
   assert.match(report, /: 3 ; total : 15\./);
-  assert.match(report, /: 29 ; total : 44\./);
+  assert.match(report, /: 36 ; total : 51\./);
 
   // Mêmes entrées, même date : mêmes octets.
   const again = tempDir();

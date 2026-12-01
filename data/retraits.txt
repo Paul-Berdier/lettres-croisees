@@ -12,3 +12,5 @@ DEI       # fragment latin (« agnus dei », « opus dei »), adjectif invariabl
 PIU       # « più », adverbe italien des indications musicales (« più forte ») : Morphalou, Wiktionnaire
 BRITVA    # « rasoir » en nadsat (L'Orange mécanique) ; le Wiktionnaire ne le rattache qu'au russe,
 BRITVAS   # la règle nadsat de scripts/build-lexiques.mjs ne le reconnaît donc pas
+YOUTUBAIRE   # forme neutre de youtubeur (français inclusif) que le Wiktionnaire ne range pas parmi les formes inclusives
+YOUTUBAIRES
