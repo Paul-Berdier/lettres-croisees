@@ -217,8 +217,14 @@ const overlap = (a, b) => Boolean(a && b) && a.left < b.right && a.right > b.lef
 test('grand écran : la partie tient dans la fenêtre, même avec un long historique et une longue discussion', async ({ openRoom }, testInfo) => {
   test.skip(isPhone(testInfo), 'grand écran seulement');
   test.setTimeout(60_000);
-  const { host, guest } = await openRoom();
+  // Avec le plus long temps par tour : sa mention ne doit pas faire passer le titre des scores
+  // sur deux lignes en écran peu haut.
+  const { host, guest } = await openRoom({ start: false });
+  await host.page.locator('#turn-seconds').selectOption('600');
+  await expect(guest.page.locator('.lobby')).toContainText('Temps par tour : 10 minutes');
+  await host.page.locator('[data-action="start"]').click();
   const pages = [host.page, guest.page];
+  for (const page of pages) await expect(page.locator('#board')).toBeVisible();
   for (const page of pages) await page.setViewportSize({ width: 1280, height: 800 });
   for (let i = 0; i < 13; i++) await playOneLetter(await currentPage(pages));
   // Celui qui attend son tour regarde : longue discussion, puis le coup de l'autre.
@@ -235,12 +241,15 @@ test('grand écran : la partie tient dans la fenêtre, même avec un long histor
   }
   await mover.locator('#tab-history').click();
 
-  // Portables courants aussi : 1366 × 768 et 1280 × 720 moins les barres du navigateur.
+  // Portables courants aussi : 1366 × 768 et 1280 × 720 moins les barres du navigateur, un
+  // 13 pouces (1470 × 830) et un écran à peine plus haut que la mise en page resserrée.
   for (const [width, height] of [
     [1280, 800],
     [1024, 700],
     [1366, 650],
     [1280, 720],
+    [1470, 830],
+    [1280, 881],
   ]) {
     await resize(viewer, width, height);
     for (const tab of ['history', 'unseen', 'dico', 'chat']) {

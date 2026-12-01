@@ -14,6 +14,8 @@ const LEVEL_KEY = 'lc:niveau';
 const LEVEL_LABELS = { facile: 'Facile', moyen: 'Moyen', fort: 'Fort' };
 /** Définitions : un simple lien vers le Wiktionnaire, rien n'en est chargé ni copié. */
 const WIKTIONARY = 'https://fr.wiktionary.org/wiki/';
+/** Sources et licences des listes de mots (attribution demandée par CC BY-SA 4.0). */
+const SOURCES_URL = 'https://github.com/Paul-Berdier/lettres-croisees/blob/main/data/SOURCES.md';
 const WORD_CHECK_OFF = 'La vérification des mots est désactivée pour cette partie.';
 
 const TITLE = 'Lettres croisées';
@@ -266,12 +268,15 @@ function placeToasts(box = $('#toasts'), el = box?.querySelector(':scope > .toas
     const formTop = form?.getClientRects().length ? form.getBoundingClientRect().top : Infinity;
     const offset = formTop < innerHeight ? innerHeight - formTop + 8 : 16;
     set(offset);
-    // Plusieurs notifications qui monteraient jusqu'au bandeau : seule la plus récente reste à
-    // l'écran (les autres restent lues, voir style.css).
+    // Plusieurs notifications qui monteraient jusqu'au bandeau, ou au-dessus des messages de la
+    // discussion ouverte : seule la plus récente reste à l'écran (les autres restent lues, voir
+    // style.css).
     const dock = $('#app .game__dock')?.getBoundingClientRect();
+    const list = formTop < innerHeight ? $('#app .game__tabs .chat__list') : null;
+    const limit = Math.max(dock ? dock.bottom + 8 : -Infinity, list?.getClientRects().length ? list.getBoundingClientRect().top : -Infinity);
     const shown = [...box.querySelectorAll(':scope > .toast:not(.toast--leaving)')];
     const stack = shown.reduce((sum, toastEl) => sum + toastEl.getBoundingClientRect().height, 0) + 8 * (shown.length - 1);
-    if (dock && shown.length > 1 && innerHeight - offset - stack < dock.bottom + 8) box.dataset.single = '';
+    if (shown.length > 1 && innerHeight - offset - stack < limit) box.dataset.single = '';
     return;
   }
   const dock = $('#app .game__dock');
@@ -1836,7 +1841,7 @@ function scoresView(room, g) {
       <span>Sac : ${g.bagCount} ${plural(g.bagCount, 'lettre', 'lettres')}</span>
       <span>Tour ${g.turn}</span>
       <span class="scores__room">Salon ${esc(room.code)}</span>
-      ${room.settings.turnSeconds ? `<span>${durationLabel(room.settings.turnSeconds)} par tour</span>` : ''}
+      ${room.settings.turnSeconds ? `<span class="scores__timer">${durationLabel(room.settings.turnSeconds)} par tour</span>` : ''}
     </div>`;
 }
 
@@ -2773,6 +2778,8 @@ function showRules() {
         <li>Touchez une case pour y écrire, une deuxième fois pour écrire vers le bas, une troisième fois pour enlever le curseur.</li>
         <li class="kbd-hint">${KEYBOARD_HINT} <kbd>Espace</kbd> change de sens, <kbd>Retour arrière</kbd> efface, <kbd>Entrée</kbd> joue, <kbd>Échap</kbd> reprend tout.</li>
       </ul>
+      <h3>Dictionnaire</h3>
+      <p class="hint">Listes de mots libres : liste « Letterpress » (CC0), lexique Grammalecte (MPL 2.0), Morphalou 3.1 de l’ATILF (LGPL-LR) et Wiktionnaire, par ses contributeurs, extrait par kaikki.org (CC BY-SA 4.0). <a href="${SOURCES_URL}" target="_blank" rel="noopener noreferrer">Sources et licences<span class="sr-only"> (nouvel onglet)</span></a></p>
     </div>
     <div class="dialog__actions"><button class="btn btn--primary" value="ok">Fermer</button></div>
   </form>`);

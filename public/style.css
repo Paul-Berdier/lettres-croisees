@@ -2770,13 +2770,20 @@ kbd {
    colonne de droite se resserre pour que les onglets gardent de quoi lire. Les scores mettent
    le sac et le tour sur la ligne du titre, les lignes des joueurs, le chevalet et l'aperçu se
    serrent (toujours trois lignes d'aide : rien ne bouge d'un geste à l'autre), les onglets
-   aussi. Leur minimum (190 px) laisse lire trois lignes de la discussion au-dessus de son
+   aussi. Leur minimum (196 px) laisse lire trois lignes de la discussion au-dessus de son
    champ ; à deux, la partie tient sans défiler jusqu'en 1366 × 650 (portable 1366 × 768 et ses
-   barres), avec trois messages d'une ligne à l'écran. */
-@media (min-width: 901px) and (max-height: 820px) {
+   barres), avec trois messages d'une ligne à l'écran. Jusqu'à 880 px de haut : juste au-dessus
+   (un portable de 13 pouces, environ 1470 × 830), la colonne pleine taille laissait moins de
+   place à la discussion qu'ici. Le temps par tour quitte la ligne du titre (le bandeau montre
+   déjà le compte à rebours, et les règles le rappellent). */
+@media (min-width: 901px) and (max-height: 880px) {
   .game {
-    grid-template-rows: auto auto minmax(190px, 1fr);
+    grid-template-rows: auto auto minmax(196px, 1fr);
     row-gap: var(--sp-2);
+  }
+
+  .scores__meta > .scores__timer {
+    display: none;
   }
 
   .scores {
@@ -2831,7 +2838,7 @@ kbd {
 
 /* À la souris, les actions du bandeau peuvent être un peu moins hautes (au doigt, elles gardent
    leurs 42 px). */
-@media (min-width: 901px) and (max-height: 820px) and (pointer: fine) {
+@media (min-width: 901px) and (max-height: 880px) and (pointer: fine) {
   .game__dock .actions .btn {
     min-height: 38px;
     padding-block: 6px;
