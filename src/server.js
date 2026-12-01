@@ -1,17 +1,24 @@
 import { loadDictionary } from './dictionary.js';
-import { createGameServer, botPlanner } from './app.js';
+import { createGameServer, createBot } from './app.js';
 import { RoomStore, resolveStateDir } from './store.js';
 import { installProcessHandlers } from './process.js';
-import { createSolver } from './game/solver.js';
 
+const count = (n) => n.toLocaleString('fr-FR');
+
+// L'arbitre accepte tout le dictionnaire (les quatre listes libres de data/SOURCES.md).
 const started = Date.now();
 const dictionary = loadDictionary();
-console.log(`Dictionnaire chargé : ${dictionary.size.toLocaleString('fr-FR')} mots (${Date.now() - started} ms)`);
+console.log(
+  `Dictionnaire chargé : ${count(dictionary.size)} mots, dont ${count(dictionary.coreSize)} de vocabulaire courant (${Date.now() - started} ms)`,
+);
 
-// L'ordinateur : arbre des mots construit une fois pour toutes (environ 6 Mo, moins de 100 ms).
+// L'ordinateur ne joue que le vocabulaire courant (voir createBot) : arbre des mots construit
+// une fois pour toutes (environ 11 Mo, une centaine de millisecondes).
 const solverStarted = Date.now();
-const solver = createSolver(dictionary.words());
-console.log(`Ordinateur prêt : ${solver.nodeCount.toLocaleString('fr-FR')} nœuds (${Date.now() - solverStarted} ms)`);
+const bot = createBot(dictionary);
+console.log(
+  `Ordinateur prêt : ${count(bot.solver.wordCount)} mots, ${count(bot.solver.nodeCount)} nœuds (${Date.now() - solverStarted} ms)`,
+);
 
 // Derrière le proxy de Railway (qui réécrit X-Real-IP), on peut lire l'adresse du visiteur.
 // TRUST_PROXY=1 ou 0 force le choix, par exemple derrière un autre proxy de confiance.
@@ -32,7 +39,7 @@ const { httpServer, close } = createGameServer({
   dictionary,
   trustProxy,
   store,
-  bot: botPlanner(solver),
+  bot,
   maxConnectionsPerClient,
 });
 const port = Number(process.env.PORT) || 3000;

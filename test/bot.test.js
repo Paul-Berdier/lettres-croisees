@@ -6,7 +6,7 @@ import { RACK_SIZE } from '../src/game/constants.js';
 import { Game } from '../src/game/game.js';
 import { createBoard } from '../src/game/move.js';
 import { seededRandom } from '../src/game/random.js';
-import { createSolver } from '../src/game/solver.js';
+import { createBot } from '../src/app.js';
 
 /** Coup factice : un mot principal de `length` lettres, avec ou sans joker. */
 let nextCol = 0;
@@ -162,13 +162,19 @@ test('sans coup possible et moins de sept lettres dans le sac : l’ordinateur p
   });
 });
 
-test('partie complète entre l’ordinateur fort et l’ordinateur facile', () => {
-  // Dictionnaire complet pour l'arbitre, vocabulaire courant pour l'ordinateur, comme en jeu.
+test('parties complètes de l’ordinateur du serveur : vocabulaire courant seulement', () => {
+  // Dictionnaire complet pour l'arbitre, vocabulaire courant pour l'ordinateur : l'ordinateur
+  // est construit comme sur le serveur (createBot de src/app.js, appelé par src/server.js).
   const dictionary = loadDictionary({ logger: { warn() {} } });
-  const solver = createSolver(dictionary.coreWords());
+  const core = new Set(dictionary.coreWords());
+  assert.equal(core.size, dictionary.coreSize);
+  assert.ok(core.size < dictionary.size / 2, `${core.size} mots courants sur ${dictionary.size}`);
+  const bot = createBot(dictionary, { random: seededRandom(10) });
+  assert.equal(bot.solver.wordCount, core.size);
   // Le vocabulaire courant tient dans l'arbre compact du générateur (14 octets par nœud).
-  assert.ok(solver.nodeCount * 14 < 20e6, `${((solver.nodeCount * 14) / 1e6).toFixed(1)} Mo`);
-  for (const [seed, levels] of [[11, ['fort', 'facile']], [12, ['moyen', 'fort']]]) {
+  assert.ok(bot.solver.nodeCount * 14 < 20e6, `${((bot.solver.nodeCount * 14) / 1e6).toFixed(1)} Mo`);
+  const played = new Set();
+  for (const [seed, levels] of [[11, ['fort', 'facile']], [12, ['moyen', 'fort']], [13, ['facile', 'moyen']]]) {
     const random = seededRandom(seed);
     const players = levels.map((level, i) => ({ id: `bot${i}`, name: `Ordinateur (${level})`, level }));
     const game = new Game({ players, isWord: dictionary.has, random });
@@ -176,17 +182,12 @@ test('partie complète entre l’ordinateur fort et l’ordinateur facile', () =
     for (let turn = 0; game.status === 'playing' && turn < 300; turn++) {
       const player = game.currentPlayer;
       const { level } = players.find((p) => p.id === player.id);
-      const plan = planBotTurn({
-        board: game.board,
-        rack: player.rack,
-        bagCount: game.bag.length,
-        solver,
-        level,
-        random,
-      });
+      const plan = bot.planTurn(game, player.id, level);
       counts[plan.type]++;
-      if (plan.type === 'play') game.play(player.id, plan.placements);
-      else if (plan.type === 'exchange') game.exchange(player.id, plan.tileIds);
+      if (plan.type === 'play') {
+        game.play(player.id, plan.placements);
+        for (const { word } of game.history.at(-1).words) played.add(word);
+      } else if (plan.type === 'exchange') game.exchange(player.id, plan.tileIds);
       else game.pass(player.id);
     }
     assert.equal(game.status, 'ended', `partie ${levels.join(' contre ')}`);
@@ -194,4 +195,8 @@ test('partie complète entre l’ordinateur fort et l’ordinateur facile', () =
     const [first, second] = game.players.map((p) => p.score - p.endAdjustment);
     assert.ok(first > 0 && second > 0);
   }
+  // Aucun mot posé (mot principal ou mot croisé) hors du vocabulaire courant.
+  const outside = [...played].filter((word) => !core.has(word));
+  assert.deepEqual(outside, [], `mots rares joués par l’ordinateur : ${outside.join(', ')}`);
+  assert.ok(played.size > 40, `${played.size} mots joués`);
 });

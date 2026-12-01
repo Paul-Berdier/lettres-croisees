@@ -8,6 +8,7 @@ import { GameError } from './game/game.js';
 import { publicConfig } from './game/constants.js';
 import { planBotTurn } from './game/bot.js';
 import { secureRandom } from './game/random.js';
+import { createSolver } from './game/solver.js';
 import { RoomManager, TURN_DURATIONS, SKIP_GRACE_MS, HOST_GRACE_MS, BOT_LEVELS, MAX_TABS_PER_SEAT } from './rooms.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -78,10 +79,26 @@ export function botPlanner(solver, random = secureRandom) {
 }
 
 /**
+ * L'ordinateur d'un serveur, construit sur le vocabulaire courant du dictionnaire
+ * (`dictionary.coreWords()` : liste de base, data/ajouts.txt et lexique Grammalecte). Il ne
+ * joue donc jamais une forme rare que seuls Morphalou ou le Wiktionnaire donnent, alors que
+ * l'arbitre (`dictionary.has`) l'accepte toujours quand un joueur la pose.
+ *
+ * @param {{ coreWords: () => Iterable<string> }} dictionary résultat de loadDictionary ou buildDictionary
+ * @param {{ random?: () => number }} [options]
+ * @returns {{ planTurn: Function, solver: { nodeCount:number, wordCount:number, generate:Function } }}
+ *   `solver.wordCount` : nombre de mots que l'ordinateur connaît
+ */
+export function createBot(dictionary, { random = secureRandom } = {}) {
+  const solver = createSolver(dictionary.coreWords());
+  return { ...botPlanner(solver, random), solver };
+}
+
+/**
  * @param {object} options
  * @param {import('./store.js').RoomStore|null} [options.store] sauvegarde des salons (null : désactivée)
  * @param {number} [options.shutdownNoticeMs] délai entre l'annonce d'arrêt aux clients et la fermeture
- * @param {{planTurn: Function}|null} [options.bot] l'ordinateur (voir botPlanner) ; null : indisponible
+ * @param {{planTurn: Function}|null} [options.bot] l'ordinateur (voir createBot) ; null : indisponible
  * @param {number} [options.maxConnectionsPerClient] connexions simultanées au plus par client
  */
 export function createGameServer({

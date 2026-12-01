@@ -12,8 +12,9 @@ import {
   MAX_PLAYERS,
 } from '../src/rooms.js';
 import { validateRoomData } from '../src/store.js';
-import { createGameServer, botPlanner } from '../src/app.js';
+import { createGameServer, createBot } from '../src/app.js';
 import { buildDictionary } from '../src/dictionary.js';
+import { Game } from '../src/game/game.js';
 import { createSolver } from '../src/game/solver.js';
 import { seededRandom } from '../src/game/random.js';
 
@@ -612,7 +613,7 @@ test('le vrai générateur de coups joue une partie entière contre lui-même da
     now: clock.now,
     timers: clock.timers,
     random: seededRandom(8),
-    bot: botPlanner(createSolver(dictionary.words()), seededRandom(9)),
+    bot: createBot(dictionary, { random: seededRandom(9) }),
   });
   const { room, player } = manager.create('Alice');
   room.connect(player.id);
@@ -628,4 +629,42 @@ test('le vrai générateur de coups joue une partie entière contre lui-même da
   assert.ok(botMoves.length > 0, 'l’ordinateur a posé des mots');
   for (const move of botMoves) for (const { word } of move.words) assert.ok(dictionary.has(word), word);
   assert.equal(room.series.length, 1, 'le résultat est noté');
+});
+
+test('createBot : l’ordinateur ne joue que le vocabulaire courant, l’arbitre accepte tout le dictionnaire', () => {
+  // ZYTHUM et ZYTHUMS viennent d'un lexique hors du vocabulaire courant (comme Morphalou ou
+  // le Wiktionnaire) : un joueur peut les poser, l'ordinateur du serveur ne les connaît pas.
+  const dictionary = buildDictionary(['CHAT', 'CHATS'], { lexicons: [{ words: ['zythum', 'zythums'], core: false }] });
+  assert.equal(dictionary.size, 4);
+  assert.equal(dictionary.coreSize, 2);
+  const bot = createBot(dictionary, { random: seededRandom(3) });
+  assert.equal(bot.solver.wordCount, dictionary.coreSize, 'l’ordinateur connaît exactement le vocabulaire courant');
+
+  const game = new Game({
+    players: [{ id: 'alice', name: 'Alice' }, { id: 'bot', name: 'Ordinateur' }],
+    isWord: dictionary.has,
+    random: seededRandom(4),
+  });
+  const first = game.currentPlayer;
+  first.rack = [...'ZYTHUMS'].map((letter, i) => ({ id: `z${i}`, letter }));
+  // Avec tout le dictionnaire, ZYTHUMS serait le coup ; avec le vocabulaire courant, aucun mot :
+  // l'ordinateur échange ses lettres.
+  const everything = createSolver(dictionary.words()).generate(game.board, [...'ZYTHUMS']);
+  assert.ok(everything.some((move) => move.words[0].word === 'ZYTHUMS'));
+  assert.equal(bot.planTurn(game, first.id, 'fort').type, 'exchange');
+  for (const level of ['facile', 'moyen']) assert.equal(bot.planTurn(game, first.id, level).type, 'exchange', level);
+
+  // Le même mot, posé par un joueur, est accepté par l'arbitre.
+  game.play(first.id, [...'ZYTHUMS'].map((letter, i) => ({ tileId: `z${i}`, row: 7, col: 4 + i })));
+  assert.equal(game.history.at(-1).words[0].word, 'ZYTHUMS');
+
+  // Un mot du vocabulaire courant reste jouable par l'ordinateur, en croisant ZYTHUMS.
+  const second = game.currentPlayer;
+  second.rack = [...'CHATSQW'].map((letter, i) => ({ id: `c${i}`, letter }));
+  const plan = bot.planTurn(game, second.id, 'fort');
+  assert.equal(plan.type, 'play');
+  game.play(second.id, plan.placements);
+  const played = game.history.at(-1).words.map(({ word }) => word);
+  assert.ok(played.includes('CHATS') || played.includes('CHAT'), played.join(', '));
+  for (const word of played) assert.ok(['CHAT', 'CHATS'].includes(word), word);
 });

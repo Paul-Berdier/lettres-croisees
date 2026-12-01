@@ -74,6 +74,10 @@ test('le dictionnaire tient dans un arbre compact', () => {
   assert.ok(solver.nodeCount * 14 < 10e6, `${((solver.nodeCount * 14) / 1e6).toFixed(1)} Mo`);
   const tiny = createSolver(['CHAT', 'CHATS', 'chat', 'É', 'A', 'CHAT-HUANT', 42]);
   assert.equal(tiny.nodeCount, 1 + 5);
+  // wordCount : mots distincts rangés dans l'arbre, sans les doublons ni les mots injouables.
+  assert.equal(tiny.wordCount, 2);
+  assert.equal(createSolver(['CHAT', 'CHAT', 'CHATS', 'CHAT']).wordCount, 2);
+  assert.equal(solver.wordCount, dictionary.size);
 });
 
 test('auto-parties : chaque coup proposé est légal et compté comme par analyzeMove', () => {

@@ -130,6 +130,24 @@ test('sans STATE_DIR ni volume, la sauvegarde est désactivée et rien n’est �
   assert.doesNotMatch(child.out + child.err, /salons sauvegardés|salons restaurés/);
 });
 
+test('le vrai serveur construit l’ordinateur sur le vocabulaire courant, pas sur tout le dictionnaire', { timeout: 30_000 }, async (t) => {
+  const port = await freePort();
+  const child = run(['src/server.js'], cleanEnv({ PORT: String(port) }));
+  t.after(() => child.kill('SIGKILL'));
+  await waitForOutput(child, 'en écoute');
+  // Nombres écrits à la française (espaces fines insécables entre les milliers).
+  const loaded = child.out.match(/Dictionnaire chargé : ([\d\s]+) mots, dont ([\d\s]+) de vocabulaire courant \(\d+ ms\)/);
+  const ready = child.out.match(/Ordinateur prêt : ([\d\s]+) mots, ([\d\s]+) nœuds \(\d+ ms\)/);
+  assert.ok(loaded && ready, child.out);
+  const [total, core, known, nodes] = [loaded[1], loaded[2], ready[1], ready[2]].map((text) => Number(text.replace(/\D/g, '')));
+  // L'ordinateur connaît exactement le vocabulaire courant, bien moins que l'arbitre.
+  assert.equal(known, core);
+  assert.ok(core > 300_000 && core < total / 2, `${core} mots courants sur ${total}`);
+  assert.ok(nodes > known, `${nodes} nœuds`);
+  child.kill('SIGTERM');
+  await child.exited;
+});
+
 test('un port déjà pris donne un message clair et le code 1', { timeout: 30_000 }, async (t) => {
   const busy = net.createServer();
   await new Promise((resolve) => busy.listen(0, '0.0.0.0', resolve));

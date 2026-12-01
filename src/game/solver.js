@@ -44,6 +44,8 @@ function buildTrie(words) {
   let letter = new Uint8Array(capacity);
   let terminal = new Uint8Array(capacity);
   let count = 1;
+  /** Mots distincts rangés dans l'arbre (les doublons et les mots injouables ne comptent pas). */
+  let wordCount = 0;
 
   const grow = () => {
     capacity *= 2;
@@ -77,6 +79,7 @@ function buildTrie(words) {
       }
       node = child;
     }
+    if (terminal[node] === 0) wordCount++;
     terminal[node] = 1;
   }
 
@@ -90,6 +93,7 @@ function buildTrie(words) {
 
   return {
     count,
+    wordCount,
     firstChild: firstChild.slice(0, count),
     nextSib: nextSib.slice(0, count),
     letter: letter.slice(0, count),
@@ -99,12 +103,15 @@ function buildTrie(words) {
 }
 
 /**
- * @param {Iterable<string>} words mots normalisés (A–Z, 2 à 15 lettres), par exemple dictionary.words()
+ * @param {Iterable<string>} words mots normalisés (A–Z, 2 à 15 lettres), par exemple
+ *   dictionary.coreWords() pour l'adversaire ordinateur (voir createBot dans src/app.js)
  * @param {{ maxCandidates?: number }} [options] nombre maximal de coups renvoyés par generate().
  *   Au-delà, tout le plateau est quand même parcouru et seuls les meilleurs scores sont gardés.
+ * @returns {{ nodeCount:number, wordCount:number, generate:Function }} `wordCount` : mots
+ *   distincts que le générateur peut former, ceux de `words` (doublons et mots injouables exclus)
  */
 export function createSolver(words, { maxCandidates = 20000 } = {}) {
-  const { count, firstChild, nextSib, letter, terminal, childMask } = buildTrie(words);
+  const { count, wordCount, firstChild, nextSib, letter, terminal, childMask } = buildTrie(words);
   const limit = Math.max(1, Math.floor(maxCandidates));
 
   const childOf = (node, code) => {
@@ -501,5 +508,5 @@ export function createSolver(words, { maxCandidates = 20000 } = {}) {
     return order.map((i) => out[i]);
   }
 
-  return { nodeCount: count, generate };
+  return { nodeCount: count, wordCount, generate };
 }
