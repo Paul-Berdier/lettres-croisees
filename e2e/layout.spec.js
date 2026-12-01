@@ -280,6 +280,42 @@ test('grand écran : la partie tient dans la fenêtre, même avec un long histor
   }
 });
 
+test('grand écran : les notifications reçues pendant le menu « ⋯ » ne cachent pas « Jouer » une fois le menu fermé', async ({ openRoom }, testInfo) => {
+  test.skip(isPhone(testInfo), 'grand écran seulement');
+  const { host, guest } = await openRoom();
+  const pages = [host.page, guest.page];
+  for (const page of pages) await page.setViewportSize({ width: 1366, height: 650 });
+  // L'autre joue puis écrit : deux notifications chez celui qui reprend la main.
+  const other = await currentPage(pages);
+  const me = pages.find((page) => page !== other);
+  await playOneLetter(other);
+  await expect(me.locator('.turn--mine')).toBeVisible();
+  await other.locator('#tab-chat').click();
+  await other.locator('#chat-input').fill('Bien joué, mais je vais te rattraper au prochain tour, tu vas voir !');
+  await other.locator('#chat-input').press('Enter');
+  await expect(me.locator('#toasts .toast--chat')).toBeVisible();
+  // Une troisième, menu ouvert : elle naît dans la boîte, puis revient sur la partie.
+  await me.locator('[data-action="game-menu"]').click();
+  await me.locator('#dialog [data-menu="copy"]').click();
+  await expect(me.locator('#dialog #toasts .toast').last()).toContainText(/Lien copié|Copiez ce lien/);
+  await me.keyboard.press('Escape');
+  await expect(me.locator('#dialog')).not.toHaveAttribute('open', '');
+  await expect(me.locator('body > #toasts > .toast').first()).toBeVisible();
+
+  // Notifications à l'écran, même celles qui apparaissent encore en fondu.
+  const shown = await me.evaluate(() => {
+    const play = document.querySelector('[data-action="play"]').getBoundingClientRect();
+    return [...document.querySelectorAll('body > #toasts > .toast')]
+      .filter((el) => el.checkVisibility() && el.getBoundingClientRect().height > 2)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent.trim().slice(0, 40), covers: r.left < play.right && r.right > play.left && r.top < play.bottom && r.bottom > play.top };
+      });
+  });
+  expect(shown.length, 'au moins une notification à l’écran').toBeGreaterThan(0);
+  expect(shown.filter((toast) => toast.covers), 'notifications sur « Jouer »').toEqual([]);
+});
+
 test('téléphone : scores en une ligne, « vous » à la place de son nom, « Ordi · niveau » pour l’ordinateur', async ({ newPlayer }, testInfo) => {
   test.skip(!isPhone(testInfo), 'pastilles des scores : téléphone seulement');
   const { page } = await newPlayer('joueur');

@@ -1054,7 +1054,12 @@ function placeFeedback(leaving = null, opening = null) {
   }
   const app = $('#app');
   if (app.previousElementSibling !== banner) app.before(banner);
-  if (toasts.parentElement !== document.body) app.after(toasts);
+  if (toasts.parentElement !== document.body) {
+    app.after(toasts);
+    // Une notification arrivée pendant que la boîte était ouverte n'a pas été placée pour la
+    // partie : sans cela, les notifications restent empilées et peuvent cacher « Jouer ».
+    placeToasts(toasts);
+  }
   if (status.parentElement !== document.body) toasts.after(status);
 }
 

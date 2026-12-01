@@ -11,13 +11,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test as base, expect } from '@playwright/test';
-import { openRoom, currentPage, rackLabels, cell } from './helpers.js';
+import { openRoom, currentPage, rackLabels, cell, routeFonts } from './helpers.js';
 
 const SERVER = fileURLToPath(new URL('./server.js', import.meta.url));
 const basePort = Number(process.env.E2E_PORT) || 3100;
 const portFor = (testInfo) => basePort + 1 + testInfo.parallelIndex;
 const originFor = (testInfo) => `http://127.0.0.1:${portFor(testInfo)}`;
-const FONT_HOSTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
 const CONNECTION_REFUSED = /ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/;
 
 const UPDATE_BANNER = 'Mise à jour du serveur. La partie reprend dans quelques secondes…';
@@ -29,7 +28,7 @@ const test = base.extend({
     await use(async (label) => {
       const context = await browser.newContext();
       contexts.push(context);
-      await context.route(FONT_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+      await routeFonts(context);
       context.on('page', (page) => {
         page.on('pageerror', (error) => errors.push(`[${label}] exception : ${error.message}`));
         page.on('console', (message) => {

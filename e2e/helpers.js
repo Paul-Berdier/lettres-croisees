@@ -2,8 +2,26 @@
 import { test as base, expect } from '@playwright/test';
 
 // La feuille de style des polices est servie vide : les tests ne dépendent pas d'Internet et
-// un réseau lent ne retarde pas l'affichage.
+// un réseau lent ne retarde pas l'affichage. Le texte prend donc la police de repli du système,
+// bien plus large sous Linux (DejaVu Sans, celle de la CI) que sous Windows (Segoe UI).
+// E2E_FONT=Verdana remplace la police du texte (Barlow, puis Segoe UI) pour reproduire la CI
+// sous Windows : Verdana a à peu près la largeur de DejaVu Sans (en gras, DejaVu est jusqu'à
+// 2 % plus large) : un test qui échoue avec elle risque d'échouer aussi en CI. La police
+// des titres (Barlow Condensed) retombe sur Arial Narrow, étroite comme celle de la CI.
 const FONT_HOSTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
+const forcedFont = process.env.E2E_FONT?.trim();
+const FONT_CSS = forcedFont
+  ? ['Barlow', 'Segoe UI']
+      .flatMap((family) => [
+        `@font-face { font-family: '${family}'; font-weight: 100 500; src: local('${forcedFont}'); }`,
+        `@font-face { font-family: '${family}'; font-weight: 600 900; src: local('${forcedFont} Bold'); }`,
+      ])
+      .join('\n')
+  : '';
+
+/** Sert la feuille des polices (vide, ou la police imposée par E2E_FONT) sans Internet. */
+export const routeFonts = (context) =>
+  context.route(FONT_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: FONT_CSS }));
 
 /**
  * Fixtures :
@@ -31,7 +49,7 @@ export const test = base.extend({
       // Horloge pilotable (le temps s'écoule normalement tant qu'on ne l'avance pas).
       if (clock) await context.clock.install();
       if (record) await recordMotion(context);
-      await context.route(FONT_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+      await routeFonts(context);
       context.on('page', (page) => watch(page, label));
       const page = await context.newPage();
       return { label, context, page };

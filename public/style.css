@@ -66,7 +66,9 @@
   --sp-6: 32px;
 
   --font-ui: 'Barlow', 'Segoe UI', system-ui, sans-serif;
-  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
+  /* Sans Barlow (polices Google bloquées), une police étroite plutôt qu'une large : les codes
+     des cases (« M×3 ») et les titres gardent leur place. */
+  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Liberation Sans Narrow', 'Roboto Condensed', 'DejaVu Sans Condensed', 'Segoe UI', sans-serif;
 
   --r-s: 4px;
   --r-m: 8px;
@@ -380,11 +382,6 @@ textarea {
     font-size: var(--fs-3);
   }
 
-  .topbar:not(.topbar--game) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-
   .topbar:not(.topbar--game) .btn {
     padding-inline: var(--sp-2);
   }
@@ -599,11 +596,14 @@ textarea {
   flex: 1 1 auto;
 }
 
+/* Grille plutôt que flex : la colonne du nom (minmax(0, 1fr)) ne compte pas dans la largeur
+   minimale de la pastille. Faute de place, le nom se raccourcit jusqu'à disparaître, mais
+   la pastille garde toujours sa marque et ses points (police de repli large comprise). */
 .chip {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px;
-  min-width: 0;
   padding: 4px 5px 6px;
   border-radius: var(--r-s);
   font-size: 15px;
@@ -726,10 +726,21 @@ textarea {
   align-items: start;
 }
 
+/* Une colonne qui ne s'élargit pas pour un contenu trop large : le bandeau « Lancer la partie »
+   (collé au bas de l'écran sur téléphone) garde la largeur de la carte. */
 .lobby__main {
   padding: var(--sp-5);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-5);
+}
+
+/* Un libellé plus large que la carte (police de repli large, écran de 320 px) passe sur deux
+   lignes au lieu de déborder. */
+.lobby .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .lobby__side {
@@ -796,6 +807,7 @@ textarea {
   margin: 8px 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -1791,17 +1803,20 @@ textarea {
 
   .actions {
     flex-wrap: wrap;
-    gap: var(--sp-2);
+    gap: var(--sp-2) var(--sp-1);
   }
 
   .actions__spacer {
     display: none;
   }
 
+  /* Même largeur pour les quatre ; un libellé n'est jamais coupé. Écarts et marges serrés :
+     même en police de repli large (DejaVu Sans, polices Google bloquées), les quatre tiennent
+     sur une ligne. Plus large encore, un bouton passerait à la ligne suivante. */
   .actions .btn {
     flex: 1 1 0;
-    min-width: 0;
-    padding-inline: 6px;
+    min-width: min-content;
+    padding-inline: 4px;
     font-size: var(--fs-2);
   }
 
@@ -2536,11 +2551,15 @@ textarea {
 
 .menu__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
+/* Un libellé trop large pour la boîte (police de repli large, 320 px) passe à la ligne. */
 .menu__list .btn {
   justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
 }
 
 .letters-grid {
@@ -3043,6 +3062,13 @@ kbd {
     gap: 4px;
   }
 
+  /* Hors partie, la barre passe sur deux lignes plutôt que de déborder (« Quitter le salon »
+     vers 400 px, ou avant avec une police de repli large). */
+  .topbar:not(.topbar--game) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
   .topbar .btn {
     min-height: 36px;
     padding: 6px 10px;
@@ -3066,6 +3092,17 @@ kbd {
     width: 40px;
     height: 44px;
     font-size: var(--fs-5);
+  }
+
+  /* Rangées des joueurs plus serrées : « Ordinateur (facile) », son étiquette et « Retirer »
+     tiennent dans la carte, même en police de repli large. */
+  .lobby__players li {
+    gap: var(--sp-2);
+    padding-inline: var(--sp-2);
+  }
+
+  .lobby__remove {
+    padding-inline: var(--sp-2);
   }
 }
 
@@ -3099,6 +3136,15 @@ kbd {
   /* À trois ou quatre, les scores prennent toute la ligne : les règles restent dans « ⋯ ». */
   .topbar--game:has(.chips--3, .chips--4) [data-action='rules'] {
     display: none;
+  }
+
+  /* Sous 360 px, de même à deux : avec une police de repli large (polices Google bloquées),
+     « vous 214 », la pastille de l'adversaire, le sac, « Règles » et « ⋯ » ne tiennent pas
+     sur la ligne. */
+  @media (max-width: 359px) {
+    .topbar--game [data-action='rules'] {
+      display: none;
+    }
   }
 
   .game {
