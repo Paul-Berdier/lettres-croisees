@@ -89,24 +89,28 @@ async function typeBingo(page) {
 }
 
 /**
- * Suit le compteur du score dans la page : sa valeur au départ, 50 ms après le début du compte,
- * puis 600 ms plus tard, et le texte lu (.sr-only) de la même ligne.
+ * Suit le compteur du score dans la page : sa valeur au départ, à +50 ms du début du compte,
+ * puis 600 ms plus tard, et le texte lu (.sr-only) de la même ligne. Pour ne pas dépendre de la
+ * charge de la machine, le mouvement est arrêté à +50 ms le temps de lire le nombre affiché
+ * (le compteur suit l'horloge du mouvement), puis il repart.
  */
 const sampleCount = () =>
   new Promise((resolve) => {
     const start = performance.now();
-    const follow = (anim) => {
+    const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+    const follow = async (anim) => {
       const el = anim.effect.target;
       const row = el.closest('[data-player-id]');
       const { delay } = anim.effect.getTiming();
       const look = () => ({ text: el.textContent, sr: [...row.querySelectorAll('.sr-only')].at(-1)?.textContent ?? '' });
       const first = look();
-      const wait = () => {
-        if ((anim.currentTime ?? 0) < delay + 50) return requestAnimationFrame(wait);
-        const mid = look();
-        setTimeout(() => resolve({ first, mid, final: el.textContent, cls: el.className, player: row.dataset.playerId }), 600);
-      };
-      wait();
+      anim.pause();
+      anim.currentTime = delay + 50;
+      await nextFrame();
+      await nextFrame();
+      const mid = look();
+      anim.play();
+      setTimeout(() => resolve({ first, mid, final: el.textContent, cls: el.className, player: row.dataset.playerId }), 600);
     };
     const find = () => {
       const anim = document.getAnimations().find((a) => a.id === 'lc-count');
@@ -462,8 +466,7 @@ test('gestes : choisir, poser, reprendre, Reprendre, Échap et Mélanger', async
   // Poser d'un clic : la lettre vole jusqu'à sa case, puis s'y pose avec un petit rebond.
   await tile.click();
   await cell(me, 7, 7).click();
-  await me.waitForTimeout(500);
-  log = await read(me);
+  log = await until(me, (entries) => waapi(entries, 'lc-settle').length > 0);
   const [fly] = waapi(log, 'lc-fly');
   expect(fly.target.fx).toBe(true);
   expect(fly.target.cls).toContain('tile--flight');
@@ -562,8 +565,7 @@ test('glisser : la lettre se soulève, plus droite au doigt', async ({ openRoom 
     await dragTo(me, tile, cell(me, 8, 7));
   }
   await expect(cell(me, 8, 7).locator('.tile--pending')).toBeVisible();
-  await me.waitForTimeout(450);
-  const log = await read(me);
+  const log = await until(me, (entries) => waapi(entries, 'lc-settle').length > 0);
   const lifts = waapi(log, 'lc-lift');
   expect(lifts).toHaveLength(1);
   expect(lifts[0].target.cls).toContain('drag-ghost');
@@ -637,6 +639,11 @@ test('boîtes : elles s’ouvrent en fondu, se ferment sans bloquer le plateau',
   const page = host.page;
   await motionOn(page);
   await read(page);
+  // Au ralenti (10 %, comme le panneau Animations de DevTools) : le fondu se voit à coup sûr,
+  // et le plateau doit répondre pendant toute la sortie.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Animation.enable');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
   await page.locator('.topbar [data-action="rules"]').click();
   const fading = await page.evaluate(() =>
     document.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === 'opacity' && a.effect?.target?.id === 'dialog'),
@@ -649,6 +656,8 @@ test('boîtes : elles s’ouvrent en fondu, se ferment sans bloquer le plateau',
   // Pendant le fondu de sortie, le plateau répond déjà.
   await cell(page, 7, 7).click({ timeout: 1_000 });
   await expect(cell(page, 7, 7)).toHaveClass(/cell--cursor/);
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+  await cdp.detach();
   const log = await read(page);
   expect(log.some((e) => e.kind === 'transitionrun' && e.name === 'opacity' && e.target?.id === 'dialog')).toBe(true);
 });
@@ -743,7 +752,14 @@ test('rien ne rejoue : rechargement, discussion, onglet, son, mise en page', asy
   const quiet = async (page, what) => {
     await page.waitForTimeout(800);
     expect(await replayed(page), what).toEqual([]);
-    expect(await page.evaluate(() => document.getAnimations().length), `${what} : plus rien ne bouge`).toBe(0);
+    // Seule une notification peut encore partir à son heure (celle de la discussion : 5 s).
+    const moving = await page.evaluate(() =>
+      document
+        .getAnimations()
+        .map((a) => a.id || a.constructor.name)
+        .filter((id) => !id.startsWith('lc-toast')),
+    );
+    expect(moving, `${what} : plus rien ne bouge`).toEqual([]);
   };
 
   await playAtCenter(mover);
