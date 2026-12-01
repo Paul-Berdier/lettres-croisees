@@ -168,3 +168,38 @@ redéploiements, redémarrages et plantages.
 - **Un seul écrivain.** Avec un volume, Railway n'autorise ni réplicas ni deux
   déploiements actifs en même temps. Contrepartie : une courte coupure à chaque
   déploiement.
+
+## Mouvements
+
+Chaque mouvement dit ce qui se passe dans la partie : une lettre prise, posée ou
+rangée, le coup d'un adversaire (ses lettres l'une après l'autre, son score qui
+compte), un mot refusé (les lettres du tour font non de la tête), sept lettres
+d'un coup (une gerbe et « +50 »), la main qui passe, un joueur qui arrive au
+salon, le classement final révélé du dernier au premier. Tout est dans
+`public/motion.js` (API Web Animations, sans bibliothèque) ; les règles :
+
+- **Budget.** Moins de 500 ms délai compris (la gerbe : 1,2 s au plus). Seuls
+  `translate`, `scale`, `rotate` et `opacity` bougent. Courbes : `--ease-out`,
+  `--ease-in-out` et `--ease-settle` sur `:root`, copiées dans `EASE` (l'API ne lit
+  pas `var()`). `e2e/motion.spec.js` vérifie chaque mouvement joué.
+- **L'état d'abord.** Le rendu écrit toujours l'état final ; un mouvement part de
+  l'état d'avant et y revient. Rien n'attend la fin d'un mouvement, et un clic sur
+  une lettre qui bouge fonctionne (les ornements et le calque `.fx` ne captent
+  aucun clic).
+- **Déclenché par un événement.** Un coup reçu (un seul coup nouveau dans
+  l'historique), un score qui monte, la main qui passe, une arrivée au salon, ou un
+  geste (clic, toucher, glisser : `event.detail > 0`). Jamais par une classe laissée
+  dans le HTML : une région redessinée pour une autre raison (discussion, onglet,
+  mise en page, son) ne rejoue rien. Le clavier ne fait voler aucune lettre.
+- **Jamais au premier affichage.** `<html data-motion="off">` au chargement, à la
+  reprise d'une place et pendant une coupure ; `on` deux images après le premier
+  rendu. Les boîtes de dialogue ne s'ouvrent en fondu que si c'est `on`.
+- **Calque `.fx`.** Une lettre qui vole du chevalet au plateau (deux conteneurs de
+  taille, chacun son empilement) passe par une copie dans un calque fixe hors de
+  `#app`, au-dessus du plateau et du bandeau, sous les notifications et les boîtes.
+- **Lecteurs d'écran.** Le texte lu a toujours la valeur finale : le compteur de
+  score n'anime que le nombre affiché (`aria-hidden`).
+- **Mouvements réduits.** Aucun mouvement : la règle CSS coupe animations et
+  transitions, et chaque mouvement du script vérifie la préférence
+  (`canAnimate()`), que la règle CSS n'arrête pas. Contraste élevé de Windows :
+  pas d'ornement (lueur, éclair, gerbe).
