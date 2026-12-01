@@ -10,6 +10,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { GRAMMALECTE_FILE, MORPHALOU_FILE, WIKTIONNAIRE_FILE, readGzWordFile } from '../src/dictionary.js';
 import {
   HeaderError,
+  PROPER_NOUN_HOMOGRAPH_ALLOWED,
   SOURCES,
   conjugatedForm,
   dropProperNounHomographs,
@@ -20,6 +21,7 @@ import {
   formProblem,
   frenchSort,
   gzipLexicon,
+  isVariantSense,
   main,
   requireSecondSourceForShortWords,
 } from '../scripts/build-lexiques.mjs';
@@ -92,6 +94,48 @@ test('conjugatedForm : forme simple d’une case de tableau', () => {
   assert.equal(conjugatedForm(''), null);
 });
 
+test('isVariantSense : tournures de variantes, plats et sports, registres et graphies de 1990', () => {
+  const variant = (gloss, extra = {}) => isVariantSense({ glosses: [gloss], ...extra });
+  // Graphies : la première préposition de la glose introduit un seul mot.
+  for (const gloss of [
+    'Variante de grizzly.',
+    'Variante orthographique de dessiccation.',
+    'Variante du verbe assujettir.',
+    'Variante orthographique du nom autochtone.',
+    'Variante orthographique de l’adjectif autochtone.',
+    'Variante orthographique, moins courante, de reformater.',
+    'Autre orthographe moins fréquente de pathogénicité.',
+    'Autre forme peu usitée d’espadon.',
+    'Orthographe autrefois utilisée de redéclencher.',
+    'Orthographe rencontrée assez fréquemment pour allable.',
+    'Graphie alternative de trois, parfois rencontrée jadis.',
+    'Autre orthographe parfois utilisée autrefois pour camembert (mais toujours restée minoritaire).',
+  ]) {
+    assert.equal(variant(gloss), true, gloss);
+  }
+  assert.equal(variant('Grand ours d’Amérique.', { tags: ['alt-of'] }), true, 'étiquette alt-of');
+  // Pas des graphies : plats, jeux, sports, définitions, registres, rectifications de 1990.
+  for (const gloss of [
+    'Variante de la tartiflette, avec des crozets.',
+    'Variante du basket-ball.',
+    'Variante des croquettes.',
+    'Variante du jeu de dames jouée sur 64 cases.',
+    'Variante plaisante de corps d’homme, utilisée dans l’expression jus de cordum.',
+    'Variante rwandaise de l’awalé.',
+    'Écriture arabe la plus facile à lire.',
+    'Variante d’un gène.',
+    'Variante expressive du verbe piquer.',
+    'Variante familière de scooter (motocycle).',
+    'Variante courante de quésaco.',
+    'Orthographe recommandée, d’après les rectifications orthographiques de 1990, pour reballotter.',
+    'Variante, selon les règles orthographiques de 1990, de info-ballon.',
+    'Orthographe moderne de entre-tisser.',
+  ]) {
+    assert.equal(variant(gloss), false, gloss);
+  }
+  assert.equal(variant('Variante orthographique de gitologie.', { raw_tags: ['orthographe rectifiée de 1990'] }), false);
+});
+
 test('frenchSort : ordre alphabétique français, graphies égales départagées', () => {
   assert.deepEqual(frenchSort(['zèbre', 'été', 'ete', 'abc', 'côte', 'cote', 'coté', 'côté']), [
     'abc', 'cote', 'coté', 'côte', 'côté', 'ete', 'été', 'zèbre',
@@ -99,18 +143,22 @@ test('frenchSort : ordre alphabétique français, graphies égales départagées
 });
 
 test('Grammalecte : étiquettes, notes, formes en « -je » et sous-dictionnaire X', async () => {
-  const { forms, veto, capitalised, properNouns, lemmaPos, report } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
+  const { forms, veto, capitalised, properNouns, verbVetoNouns, lemmaPos, report } = await filterGrammalecte(
+    lines(GRAMMALECTE_TXT),
+  );
   assert.deepEqual(sorted(forms), [
     'aimer', 'aimé', 'big', 'courriel', 'maison', 'maisons', 'pst', 'radio', 'sept', 'ud', 'wu', 'œuf',
   ]);
   // Veto : refusé par une étiquette ou une note et gardé par aucune autre ligne.
   assert.deepEqual(sorted(veto), ['anti', 'etc', 'km', 'qu']);
-  assert.deepEqual(sorted(properNouns), ['google', 'paris', 'paul']);
+  assert.deepEqual(sorted(properNouns), ['google', 'paris', 'paul', 'twitter']);
+  // Lieux, marques (npr) et personnes (prn) : les seuls qui écartent aussi un infinitif.
+  assert.deepEqual(sorted(verbVetoNouns), ['google', 'paris', 'paul', 'twitter']);
   assert.ok(capitalised.has('bahaméen') && capitalised.has('kwh'));
   assert.ok(lemmaPos.get('aimer').has('v'));
-  assert.equal(report.rows, 28);
+  assert.equal(report.rows, 29);
   assert.deepEqual(Object.fromEntries(report.dropped), {
-    majuscule: 5,
+    majuscule: 6,
     'note symb': 1,
     'note abty': 2,
     'étiquette err': 1,
@@ -138,20 +186,34 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
   const { veto } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
   const result = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto });
   assert.deepEqual(sorted(result.forms), [
-    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'coloc', 'désébouriffer',
-    'désébourifferai', 'ej', 'googler', 'googlerai', 'googlé', 'maison', 'maisons', 'paul', 'pauls',
-    'redémascler', 'redémasclâmes', 'traduire', 'traduisîmes', 'wu', 'yo',
+    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'coloc', 'crick', 'cricks',
+    'croziflette', 'désébouriffer', 'désébourifferai', 'ej', 'googler', 'googlerai', 'googlé',
+    'interpeler', 'interpellent', 'interpeller', 'interpèlent', 'maison', 'maisons', 'mollait', 'moller',
+    'paul', 'pauls', 'redémascler', 'redémasclâmes', 'riad', 'riads', 'scoot', 'streetball', 'traduire',
+    'traduisîmes', 'twittait', 'twitter', 'wu', 'yo',
   ]);
-  assert.deepEqual(sorted(result.variants), ['grizzli']);
+  // Variantes : « Variante de grizzly » (alt-of), « Variante orthographique du nom autochtone »,
+  // « Variante du verbe assujettir », avec leurs formes. Restent : une variante de plat ou de
+  // sport (croziflette, streetball), de registre (scoot) et la graphie de 1990 « interpeler »,
+  // que le tableau d'« interpeller » marque « orthographe rectifiée de 1990 ».
+  assert.deepEqual(sorted(result.variants), ['assujétir', 'assujétit', 'autocthone', 'autocthones', 'grizzli']);
+  assert.equal(result.report.reformVariants, 1);
+  // Fautes : rattrapper, dimention, pestacle, kirielle (et leurs formes), merçi, mourirai.
+  for (const form of ['rattrapper', 'rattrappait', 'dimention', 'pestacle', 'pestacles', 'kirielle']) {
+    assert.ok(!result.forms.has(form), form);
+  }
   // Les gentilés à majuscule ne sont pas des noms propres au sens de la règle des homographes.
-  assert.deepEqual(sorted(result.properNouns), ['paris', 'paul']);
+  assert.deepEqual(sorted(result.properNouns), ['crick', 'möller', 'paris', 'paul', 'riad']);
+  // Natures des lectures, pour la règle des homographes.
+  assert.ok(result.ownVerbs.has('moller') && result.verbForms.has('mollait') && !result.lemmasOf.has('mollait'));
+  assert.ok(result.ownOthers.has('paul') && result.lemmasOf.get('pauls') === 'paul');
   assert.ok(result.capitalised.has('bahaméen'));
   const dropped = Object.fromEntries(result.report.dropped);
   assert.equal(result.report.rows, WIKTIONNAIRE_ENTRIES.length + 1);
   for (const [reason, count] of Object.entries({
     'JSON illisible': 1,
     'autre langue': 1,
-    majuscule: 3,
+    majuscule: 6,
     'nature prefix': 1,
     injouable: 1,
     'lettre étrangère': 1,
@@ -159,13 +221,13 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
     'entrée « Double-flexion figée en français inclusif »': 1,
     'entrée « Abréviations en français »': 1,
     'sens « Langage SMS en français »': 1,
-    'sens faute d’orthographe': 2,
+    'sens faute d’orthographe': 6,
     'sens forme suivie de « -je »': 1,
     'sens « Français moderne d’avant 1835 »': 1,
     'sens nom de lettre': 1,
     'sens gentilé de localité': 2,
     'graphies : refusées par Grammalecte': 1,
-    'graphies : variantes seulement': 1,
+    'graphies : variantes seulement': 5,
   })) {
     assert.equal(dropped[reason], count, reason);
   }
@@ -197,9 +259,18 @@ test('Morphalou : bloc lemme reporté, origines, sous-catégories et contrôle p
 test('règles entre sources : homographes de noms propres, puis mots courts', async () => {
   const results = await filterAll();
   const homographs = dropProperNounHomographs(results, BASE);
-  // « paul » (monnaie) et son pluriel, « googlé » (GOOGLE) ; « googler » et « bahaméen » restent.
-  assert.deepEqual(sorted(homographs), ['googlé', 'paul', 'pauls']);
-  for (const form of ['googler', 'googlerai', 'bahaméen']) assert.ok(results.wiktionnaire.forms.has(form), form);
+  // « paul » (monnaie, prénom Paul) et son pluriel, « crick » (village de Crick) et son pluriel,
+  // le participe « googlé » (GOOGLE) et l'infinitif « twitter » (Twitter, npr de Grammalecte).
+  assert.deepEqual(sorted(homographs), ['crick', 'cricks', 'googlé', 'paul', 'pauls', 'twitter']);
+  assert.equal(results.wiktionnaire.report.properNounInflections, 2);
+  // Restent : « googler » et « bahaméen » ; les conjugaisons d'un infinitif écarté
+  // (« twittait ») ; un infinitif homographe d'un simple nom de famille du Wiktionnaire
+  // (« moller », Möller) et ses conjugaisons ; un mot de PROPER_NOUN_HOMOGRAPH_ALLOWED
+  // (« riad », prénom Riad) et son pluriel.
+  for (const form of ['googler', 'googlerai', 'bahaméen', 'twittait', 'moller', 'mollait', 'riad', 'riads']) {
+    assert.ok(results.wiktionnaire.forms.has(form), form);
+  }
+  assert.ok(PROPER_NOUN_HOMOGRAPH_ALLOWED.includes('riad'));
 
   requireSecondSourceForShortWords(results, BASE);
   assert.deepEqual(results.grammalecte.report.shortDropped, ['big']);
@@ -298,9 +369,10 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
     [GRAMMALECTE_FILE]: ['aimé', 'aimer', 'courriel', 'maison', 'maisons', 'œuf', 'pst', 'radio', 'sept', 'ud', 'wu'],
     [MORPHALOU_FILE]: ['aimé', 'aimer', 'désâmer', 'désâmez', 'maison', 'maisons', 'ud', 'wu', 'yo'],
     [WIKTIONNAIRE_FILE]: [
-      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'coloc', 'désébouriffer',
-      'désébourifferai', 'googler', 'googlerai', 'maison', 'maisons', 'redémasclâmes', 'redémascler',
-      'traduire', 'traduisîmes', 'wu', 'yo',
+      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'coloc', 'croziflette',
+      'désébouriffer', 'désébourifferai', 'googler', 'googlerai', 'interpèlent', 'interpeler',
+      'interpellent', 'interpeller', 'maison', 'maisons', 'mollait', 'moller', 'redémasclâmes',
+      'redémascler', 'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes', 'twittait', 'wu', 'yo',
     ],
   };
   for (const [file, words] of Object.entries(expected)) {
@@ -317,15 +389,17 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
   }
 
   const report = log.lines.join('\n');
-  assert.match(report, /Lignes lues : 28\. Formes gardées : 11/);
+  assert.match(report, /Lignes lues : 29\. Formes gardées : 11/);
   assert.match(report, /forme suivie de « -je » \(1isg\) : 1/);
-  assert.match(report, /Homographes de noms propres écartés \(3\), par exemple : googlé paul pauls/);
+  assert.match(report, /Homographes de noms propres écartés \(6\), par exemple : crick cricks googlé paul pauls twitter/);
+  assert.match(report, /Dont flexions d'un nom ou d'un adjectif écarté : 2\./);
+  assert.match(report, /Variantes gardées comme graphies rectifiées de 1990 : 1\./);
   assert.match(report, /Mots courts écartés faute d'une deuxième source \(1\) : big/);
   assert.match(report, /Nouveaux mots de 2 lettres \(3\) : UD WU YO/);
   assert.match(report, /Mots ajoutés au dictionnaire par ce lexique \(après les précédents\) : 7 ; total : 12\./);
-  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 14 mots (BINGE pour binge et bingé).
+  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 26 mots (BINGE pour binge et bingé).
   assert.match(report, /: 3 ; total : 15\./);
-  assert.match(report, /: 14 ; total : 29\./);
+  assert.match(report, /: 26 ; total : 41\./);
 
   // Mêmes entrées, même date : mêmes octets.
   const again = tempDir();

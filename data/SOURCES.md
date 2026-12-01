@@ -10,11 +10,11 @@ dictionnaire officiel des compétitions (ODS) n'est pas libre : il n'est pas uti
 | paquet npm `an-array-of-french-words` | liste « Letterpress » de Loren Brichter | CC0 1.0 (paquet MIT) | 311 509 (base) |
 | `data/grammalecte-mots.txt.gz` | Lexique Grammalecte 7.7 | MPL-2.0 | + 97 656 |
 | `data/morphalou-mots.txt.gz` | Morphalou 3.1 (ATILF) | LGPL-LR | + 227 524 |
-| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 671 407 |
+| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 671 563 |
 
 « Mots ajoutés » compte les mots normalisés qu'un fichier apporte en plus des lignes
 précédentes, dans l'ordre de chargement. Avec `ajouts.txt` et `retraits.txt`, le
-dictionnaire compte 1 308 079 mots, contre 311 532 avec la liste de base seule.
+dictionnaire compte 1 308 235 mots, contre 311 532 avec la liste de base seule.
 
 ## Licences
 
@@ -130,15 +130,65 @@ gentilés de communes (« crozetier ») ; les graphies qui ne sont que des varia
 (« connection »), et les conjugaisons non standard des verbes en -uire (« traduîmes »).
 Une abréviation qui est aussi une apocope prononcée (« coloc », « palu ») reste.
 
+Les fautes sont reconnues à leur glose, même quand le Wiktionnaire ne les range pas parmi
+les fautes : « Orthographe non conventionnelle de rattraper » (rattrapper), « Graphie
+alternative à dimension, non-approuvée… » (dimention), « Faute de prononciation et
+d’orthographe de spectacle » (pestacle), « … jugée comme une faute » (aréoport),
+« Orthographe parfois rencontrée pour relégable » (reléguable, kirielle).
+
+**Graphies : variantes seulement.** Une graphie dont tous les sens ne font que renvoyer à
+une autre graphie est écartée, avec ses formes : étiquette `alt-of`, ou glose qui commence
+par « Variante », « Autre orthographe », « Autre forme », « Graphie » ou « Orthographe »
+et dont la première préposition (de, d’, pour, à ; « du » seulement devant verbe, nom,
+mot…) introduit un seul mot : « Variante du verbe assujettir » (assujétir), « Variante
+orthographique du nom autochtone » (autocthone), « Autre orthographe moins fréquente de
+pathogénicité », « Orthographe autrefois utilisée de redéclencher » (redéclancher),
+« Graphie alternative de trois » (troix), « Autre orthographe parfois utilisée autrefois
+pour camembert » (camenbert). Restent des sens propres :
+- les variantes d'un plat, d'un jeu ou d'un sport, dont la référence tient en plusieurs
+  mots : « Variante de la tartiflette », « Variante du basket-ball », « Variante des
+  croquettes », « Variante du jeu de dames jouée sur 64 cases » ;
+- les variantes de registre, qui sont des mots à part : « Variante expressive du verbe
+  piquer » (piquailler), « Variante familière de scooter » (scoot), « Variante courante
+  de quésaco » (késako) ;
+- les graphies des rectifications de 1990 et les graphies traditionnelles qui leur
+  répondent, marquées dans la glose, sur le sens, ou dans le tableau de la graphie de
+  référence (« interpeler » et « ils interpèlent », que le tableau d'« interpeller » donne
+  comme « orthographe rectifiée de 1990 ») : 277 variantes sont gardées ainsi ; de même
+  « Orthographe moderne de entre-tisser » (entretisser).
+
+Ces tournures (décembre 2026) écartent environ 160 lemmes de plus que la version
+précédente du script, soit 1 400 mots de jeu que seul le Wiktionnaire donnait. Parmi eux,
+des fautes (rattrapper, dimention, troix, pestacle) et des graphies vieillies, mais aussi
+des variantes rares que l'on peut juger correctes : TCHATER (CHATER et TCHATTER restent),
+NIAULE (GNOLE reste), ESPERLUÈTE (ESPERLUETTE reste), ESPORT, SOUSESTIMER, ÉTATSUNIEN.
+Pour en accepter une, l'ajouter à `data/ajouts.txt`.
+
 ### Règles entre sources
 
 - **Homographes de noms propres** : une graphie que seul le Wiktionnaire donne, et dont la
-  forme de jeu est celle d'un nom propre, d'un prénom, d'un sigle ou d'une marque
-  (Grammalecte ou Wiktionnaire), est écartée avec ses flexions : « paul » (monnaie),
-  « tokyo » (chrysanthème), « staline » (verre de vin), « googlé » (GOOGLE). Elle reste si
-  la liste de base, Grammalecte ou Morphalou la donnent aussi : PIERRE, JEAN, MARIE (noms
-  communs), RIO, BALI, CHOPIN (Morphalou). Quelques vrais mots rares du seul Wiktionnaire
-  partent ainsi (« gasconade », « chippendale ») : c'est le prix d'un jeu sans noms propres.
+  forme de jeu est celle d'un nom propre, d'un prénom, d'un nom de famille, d'un sigle ou
+  d'une marque (Grammalecte ou Wiktionnaire), est écartée : « paul » (monnaie), « tokyo »
+  (chrysanthème), « staline » (verre de vin), « crick » (perroquet ; villages de Crick).
+  Elle reste si la liste de base, Grammalecte ou Morphalou la donnent aussi : PIERRE, JEAN,
+  MARIE (noms communs), RIO, BALI, CHOPIN (Morphalou). Trois précisions :
+  - les flexions d'un nom ou d'un adjectif écarté partent avec lui (« pauls », « tokyos ») ;
+  - un infinitif n'est écarté que par un lieu, une marque ou un nom de personne de
+    Grammalecte (étiquettes `npr`, `prn`) : TWITTER part, mais FARMER, MOLLER, KIEFFER
+    (noms de famille), MAXER, ANGER (lieux du seul Wiktionnaire), NECKER et POPPER
+    (patronymes `patr` de Grammalecte) restent ;
+  - une conjugaison ou un participe n'est écarté que si sa propre forme de jeu est un nom
+    propre (« googlé », GOOGLE ; « wikipédia », de wikipédier ; « bouteflika », de
+    boutefliker) : les conjugaisons d'un verbe écarté restent (TWITTAIT, MOLLAIT, FARMONS).
+
+  Une courte liste de noms communs, `PROPER_NOUN_HOMOGRAPH_ALLOWED`, échappe à la règle :
+  RIAD, CLARET, SANGO, CHAMORRO, PURIM, TRÂLÉE, WALHALLA, SART, STRÉLITZ, PÉRIÉGÈSE, FÈVRE,
+  CHAOUCHE, KIKOU. La règle écarte 4 793 graphies (3 125 homographes et 1 668 flexions),
+  contre 6 409 avant ces précisions : les conjugaisons perdues avec leur infinitif
+  (3 210 formes de 1 534 lemmes : hayer, holder, farmer, moller…) et ces noms communs
+  reviennent, soit environ 1 500 mots de jeu. D'autres vrais mots rares du seul
+  Wiktionnaire partent encore (« gasconade », « chippendale », « crick ») : c'est le prix
+  d'un jeu sans noms propres.
 - **Mots de 2 et 3 lettres** : un mot court absent de la liste de base n'est gardé que si
   deux sources au moins le donnent. Ce sont eux qui décident le plus de parties, et ceux
   d'une seule source sont surtout des noms de lettres, des syllabes ou des abréviations

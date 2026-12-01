@@ -197,6 +197,12 @@ export const GRAMMALECTE_INTERROGATIVE_TAG = '1isg';
  */
 export const GRAMMALECTE_PROPER_NOUN_TAGS = ['npr', 'prn', 'patr', 'nompr', 'loc.patr'];
 export const GRAMMALECTE_PROPER_NOUN_NOTES = ['sig', 'TM', 'dép'];
+/**
+ * Seuls noms propres qui écartent un verbe homographe : lieux, marques et œuvres (npr :
+ * Google, Twitter, Wikipédia) et noms de personnes (prn : Paul, Platon, Staline). Un
+ * patronyme (patr : Necker, Popper) n'écarte pas les verbes « necker » ni « popper ».
+ */
+export const GRAMMALECTE_VERB_VETO_TAGS = ['npr', 'prn'];
 
 /**
  * Filtre le lexique Grammalecte (colonnes séparées par des tabulations). Le texte qui
@@ -218,8 +224,11 @@ export async function filterGrammalecte(lines) {
   const capitalised = new Set();
   /** graphies à majuscule (mises en minuscules) des noms propres, sigles et marques */
   const properNouns = new Set();
+  /** sous-ensemble de properNouns qui écarte aussi les verbes (GRAMMALECTE_VERB_VETO_TAGS) */
+  const verbVetoNouns = new Set();
   const properTags = new Set(GRAMMALECTE_PROPER_NOUN_TAGS);
   const properNotes = new Set(GRAMMALECTE_PROPER_NOUN_NOTES);
+  const verbVetoTags = new Set(GRAMMALECTE_VERB_VETO_TAGS);
   /** lemme → natures ('v', 'n', 'a') des lignes gardées, pour contrôler Morphalou */
   const lemmaPos = new Map();
   let col = null;
@@ -258,6 +267,7 @@ export async function filterGrammalecte(lines) {
         if (tags.some((tag) => properTags.has(tag)) || notes.some((note) => properNotes.has(note))) {
           properNouns.add(form.toLowerCase());
         }
+        if (tags.some((tag) => verbVetoTags.has(tag))) verbVetoNouns.add(form.toLowerCase());
       }
       drop(report, 'majuscule');
       continue;
@@ -291,7 +301,7 @@ export async function filterGrammalecte(lines) {
     throw new HeaderError('Grammalecte', ['Flexion', 'Étiquettes'], firstColumns ?? []);
   }
   const veto = new Set([...vetoCandidates].filter((form) => !forms.has(form)));
-  return { forms, veto, lowercase, capitalised, properNouns, lemmaPos, report };
+  return { forms, veto, lowercase, capitalised, properNouns, verbVetoNouns, lemmaPos, report };
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -470,12 +480,17 @@ const ARCHAIC_GLOSS =
  * Gloses de fautes : « Orthographe erronée de erroné » (éroné), « Variante orthographique
  * considérée fautive de merci » (merçi), « Conjugaison fautive de … mourir » (mourirai),
  * « Pluriel fautif de journal » (journals), « Forme non standard de ratisser » (râtisser),
- * « (Non standard) Qui produit des pulsations » (pulsant), « Déformation du mot intestin ».
+ * « (Non standard) Qui produit des pulsations » (pulsant), « Déformation du mot intestin »,
+ * « Orthographe non conventionnelle de rattraper » (rattrapper), « Graphie alternative à
+ * dimension, non-approuvée… » (dimention), « Autre orthographe (de nos jours considérée
+ * comme anormale) de accastiller » (acastiller), « Variante enfantine de aéroport, jugée
+ * comme une faute… » (aréoport), « Faute de prononciation et d’orthographe de spectacle »
+ * (pestacle), « Orthographe parfois rencontrée pour relégable » (reléguable, kirielle).
  * Le mot qui annonce la faute doit ouvrir la glose : « Mot ou forme incorrecte » (la
  * définition de barbarisme) ne compte pas.
  */
 const MISSPELLING_GLOSS =
-  /^(?:ou\s+)?(?:\(non[- ]standard\)|(?:orthographe|graphie|variante|forme|conjugaison|pluriel|écriture|prononciation)s?\b[^.;:]{0,40}?\b(?:fauti(?:f|fs|ve|ves)|erroné(?:e|s|es)?|incorrecte?s?|non[- ]standard(?:e|s|es)?|fantaisistes?)(?!\p{L})|(?:faute|erreur)s? (?:courante )?d[’']orthographe|faute (?:courante|de frappe|d[’']imprimerie)\b|mauvaise (?:orthographe|graphie)\b|barbarisme\b|déformation (?:du mot|de)\b)/iu;
+  /^(?:ou\s+)?(?:\(non[- ]standard\)|(?:autres?\s+)?(?:orthographe|graphie|variante|forme|conjugaison|pluriel|écriture|prononciation)s?\b[^.;:]{0,40}?\b(?:fauti(?:f|fs|ve|ves)|erroné(?:e|s|es)?|incorrecte?s?|non[- ]standard(?:e|s|es)?|fantaisistes?|non[- ]conventionnel(?:le)?s?|non[- ]approuvé(?:e|s|es)?|anormale?s?|(?:jugée?s?|considérée?s?) comme (?:une )?faute)(?!\p{L})|(?:faute|erreur)s? (?:courante |fréquente )?d(?:e prononciation et d)?[’']orthographe|faute (?:courante|de frappe|d[’']imprimerie)\b|mauvaise (?:orthographe|graphie)\b|barbarisme\b|déformation (?:du mot|de)\b|orthographe (?:[^.;:]{0,25}? )?rencontrée(?!\p{L}))/iu;
 /**
  * Formes du Wiktionnaire qui n'existent que suivies de « -je », comme « dussè » ou
  * « pensé » : « … lors de la postposition du sujet ». Voir GRAMMALECTE_INTERROGATIVE_TAG.
@@ -502,6 +517,44 @@ const LOCALITY_GLOSS =
  */
 const VARIANT_GLOSS =
   /^(variantes? (orthographiques? |typographiques? |par contrainte |rare |régionale )?(de |d[’'])(?!(la|le|les|l[’']|une?|des) )|autre (orthographe|graphie|forme) d|orthographe (alternative|par contrainte|variante))/i;
+/**
+ * Autres tournures de variantes : un mot d'annonce (« Variante », « Autre orthographe »,
+ * « Graphie », « Orthographe »), quelques mots sans préposition, puis la PREMIÈRE
+ * préposition de la glose suivie d'UN seul mot, qui est la graphie de référence :
+ * « Variante du verbe assujettir » (assujétir), « Variante orthographique du nom
+ * autochtone » (autocthone), « Autre orthographe moins fréquente de pathogénicité »,
+ * « Orthographe autrefois utilisée de redéclencher » (redéclancher), « Graphie alternative
+ * de trois, parfois rencontrée jadis » (troix), « Autre orthographe parfois utilisée
+ * autrefois pour camembert » (camenbert), « Orthographe rencontrée assez fréquemment pour
+ * allable » (alable). Une variante d'un plat, d'un jeu ou d'un sport n'est pas une graphie
+ * et ne correspond pas : « Variante de la tartiflette », « Variante du basket-ball »
+ * (« du » n'est admis que devant « verbe », « nom », « mot »…), « Variante des croquettes »,
+ * « Variante du jeu de dames jouée sur 64 cases », « Variante plaisante de corps d’homme ».
+ */
+const VARIANT_HEAD =
+  String.raw`^(?:variantes?|autres? (?:orthographes?|graphies?|formes?|écritures?)|(?:ancienne |nouvelle )?(?:orthographes?|graphies?))(?!\p{L})`;
+const VARIANT_GAP = String.raw`(?:(?!(?<!\p{L})(?:(?:de|du|des|pour|à|au|aux)(?!\p{L})|d[’']))[^.;:]){0,60}?(?<!\p{L})`;
+const VARIANT_TARGET =
+  String.raw`(?:(?:de|pour|à)\s+(?:(?:verbe|nom|mot|adjectif|terme|substantif|l[’']adjectif|le verbe|le nom|le mot)\s+)?|d[’']\s*(?:adjectif\s+)?|du\s+(?:verbe|nom|mot|terme|substantif)\s+)(?!l[’'])[\p{L}’'-]+(?=\s*(?:[.,;:()«»]|$))`;
+const VARIANT_OF_GLOSS = new RegExp(VARIANT_HEAD + VARIANT_GAP + VARIANT_TARGET, 'iu');
+/**
+ * Variantes de registre, qui sont des mots à part et pas des graphies : « Variante
+ * expressive du verbe piquer » (piquailler), « Variante familière de scooter » (scoot),
+ * « Variante courante de quésaco » (késako), « Variante moderne de fainéasse » (faignasse).
+ */
+const REGISTER_VARIANT_GLOSS =
+  /^variantes?,? (?:très )?(?:expressive|diminutive|péjorative|populaire|argotique|familière|plaisante|vulgaire|ironique|humoristique|affective|courante|moderne)s?(?!\p{L})/iu;
+/**
+ * Graphies des rectifications orthographiques de 1990, et graphies traditionnelles qui leur
+ * répondent : les deux sont correctes. Étiquettes libres : « orthographe rectifiée de 1990 »
+ * (2 790 formes de tableaux), « orthographe traditionnelle antérieure à 1990 », « Avant les
+ * reformes de 1990 »… mais pas « Années 1990 ». Gloses : « Orthographe rectifiée de… »,
+ * « Variante, selon les règles orthographiques de 1990, de info-ballon », « Orthographe
+ * moderne de entre-tisser », « Nouvelle orthographe de pique-fleurs ».
+ */
+const REFORM_GLOSS =
+  /rectifications? orthographiques?|orthographe rectifiée|(?:règles|réforme|rectifications?)[^.;]{0,40}\b1990\b|^(?:nouvelle orthographe|orthographe moderne)\b/i;
+const REFORM_RAW_TAG = /^(?=.*\b1990\b)(?=.*(?:orthograph|rectifi|reftifi|r[ée]forme)).*/i;
 /** Étiquettes grammaticales des formes fléchies données dans les tableaux. */
 const FORM_TAGS = new Set([
   'plural', 'singular', 'masculine', 'feminine', 'indicative', 'subjunctive', 'conditional',
@@ -560,8 +613,22 @@ const isDemonymEntry = (entry) =>
   categoryNames(entry).includes('Gentilés en français') ||
   ((entry.senses ?? []).length > 0 && entry.senses.every((sense) => DEMONYM_GLOSS.test(sense.glosses?.[0] ?? '')));
 
-const isVariant = (sense) =>
-  Boolean(sense.alt_of?.length) || Boolean(sense.tags?.includes('alt-of')) || VARIANT_GLOSS.test(sense.glosses?.[0] ?? '');
+/**
+ * Un sens est-il une simple variante d'une autre graphie : étiquette alt-of, ou glose
+ * VARIANT_GLOSS ou VARIANT_OF_GLOSS ? Deux exceptions en font un sens propre : une
+ * variante de registre (REGISTER_VARIANT_GLOSS) et une graphie des rectifications de 1990
+ * (glose, ou étiquette « orthographe rectifiée de 1990 » sur le sens). Les variantes que
+ * le tableau de leur graphie de référence marque « orthographe rectifiée de 1990 » sont
+ * reclassées plus loin, dans filterWiktionnaire.
+ * @param {object} sense sens kaikki.org
+ */
+export function isVariantSense(sense) {
+  const gloss = sense.glosses?.[0] ?? '';
+  const tagged = Boolean(sense.alt_of?.length) || Boolean(sense.tags?.includes('alt-of'));
+  if (!tagged && !VARIANT_GLOSS.test(gloss) && !VARIANT_OF_GLOSS.test(gloss)) return false;
+  if (REGISTER_VARIANT_GLOSS.test(gloss)) return false;
+  return !(REFORM_GLOSS.test(gloss) || sense.raw_tags?.some((tag) => REFORM_RAW_TAG.test(tag)));
+}
 
 /**
  * Filtre l'extraction kaikki.org du Wiktionnaire (un objet JSON par ligne).
@@ -584,12 +651,21 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
   const properNouns = new Set();
   /** graphie → meilleure classe de ses entrées (CLASS) */
   const lemmaClass = new Map();
-  /** graphie → lemmes dont elle est une forme (sens « forme de ») */
+  /** graphie → lemmes dont elle est une forme (sens « forme de »), avec la nature de l'entrée */
   const formOf = new Map();
   /** graphie → classe du lemme qui la donne dans un tableau */
   const tableForms = new Map();
-  /** graphie → lemmes retenus qui la donnent (tableau ou sens « forme de ») */
+  /** graphie → lemmes retenus, autres que des verbes, qui la donnent (tableau ou « forme de ») */
   const lemmasOf = new Map();
+  /** graphies données par un verbe retenu (conjugaisons, participes) */
+  const verbForms = new Set();
+  /** graphies qui ont leur propre entrée retenue : verbe, ou autre nature */
+  const ownVerbs = new Set();
+  const ownOthers = new Set();
+  /** graphies qu'un tableau marque « orthographe rectifiée de 1990 » (« interpeler ») */
+  const reformSpellings = new Set();
+  /** variante → formes de son tableau, pour la reclasser si c'est une graphie de 1990 */
+  const variantTables = new Map();
   const raise = (map, word, value) => {
     if (!(map.get(word) >= value)) map.set(word, value);
   };
@@ -658,13 +734,14 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
       }
       const lemmas = (sense.form_of ?? []).map((item) => item.word).filter(Boolean);
       if (lemmas.length > 0) {
+        const links = lemmas.map((lemma) => ({ lemma: lemma.normalize('NFC'), verb: entry.pos === 'verb' }));
         const known = formOf.get(word);
-        if (known) known.push(...lemmas);
-        else formOf.set(word, lemmas);
+        if (known) known.push(...links);
+        else formOf.set(word, links);
         best = Math.max(best, CLASS.excluded);
         continue;
       }
-      best = Math.max(best, isVariant(sense) ? CLASS.variant : CLASS.lemma);
+      best = Math.max(best, isVariantSense(sense) ? CLASS.variant : CLASS.lemma);
     }
     if (best < 0) {
       drop(report, rejection ?? 'aucun sens');
@@ -673,17 +750,38 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
     }
     raise(lemmaClass, word, best);
     if (best < CLASS.variant) continue;
+    const verb = entry.pos === 'verb';
+    (verb ? ownVerbs : ownOthers).add(word);
+    const table = best === CLASS.variant ? [] : null;
     for (const item of entry.forms ?? []) {
       if (typeof item.form !== 'string') continue;
+      if (item.raw_tags?.some((tag) => REFORM_RAW_TAG.test(tag))) {
+        const spelling = conjugatedForm(item.form);
+        if (spelling) reformSpellings.add(spelling);
+      }
       // Une forme sans étiquette grammaticale est une autre graphie (« hu » pour « hue »).
       if (!item.tags?.length || !item.tags.every((tag) => FORM_TAGS.has(tag))) continue;
       if (!(item.raw_tags ?? []).every((tag) => FORM_RAW_TAGS.has(tag))) continue;
       const form = conjugatedForm(item.form);
       if (form && form !== word && !formProblem(form)) {
         raise(tableForms, form, best);
-        addLemma(form, word);
+        if (verb) verbForms.add(form);
+        else addLemma(form, word);
+        table?.push(form);
       }
     }
+    if (table) variantTables.set(word, [...(variantTables.get(word) ?? []), ...table]);
+  }
+
+  // Une variante que le tableau de sa graphie de référence donne comme « orthographe
+  // rectifiée de 1990 » (« interpeler », variante d'« interpeller ») est une graphie
+  // correcte : elle et ses formes (« interpèlent ») sont reclassées comme lemmes.
+  report.reformVariants = 0;
+  for (const word of reformSpellings) {
+    if (lemmaClass.get(word) !== CLASS.variant) continue;
+    lemmaClass.set(word, CLASS.lemma);
+    for (const form of variantTables.get(word) ?? []) raise(tableForms, form, CLASS.lemma);
+    report.reformVariants++;
   }
 
   // Classe finale de chaque graphie : sa propre entrée, un tableau, ou le lemme dont elle
@@ -691,11 +789,14 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
   // française en minuscules) est écartée. Ces motifs comptent des graphies, pas des entrées.
   const finalClass = new Map(lemmaClass);
   for (const [word, value] of tableForms) raise(finalClass, word, value);
-  for (const [word, lemmas] of formOf) {
+  for (const [word, links] of formOf) {
     let value = -1;
-    for (const lemma of lemmas) {
-      const lemmaValue = lemmaClass.get(lemma.normalize('NFC')) ?? -1;
-      if (lemmaValue > CLASS.excluded) addLemma(word, lemma.normalize('NFC'));
+    for (const { lemma, verb } of links) {
+      const lemmaValue = lemmaClass.get(lemma) ?? -1;
+      if (lemmaValue > CLASS.excluded) {
+        if (verb) verbForms.add(word);
+        else addLemma(word, lemma);
+      }
       value = Math.max(value, lemmaValue);
     }
     if (value < 0 && !(finalClass.get(word) > CLASS.excluded)) drop(report, 'graphies : forme d’un lemme sans entrée retenue');
@@ -719,10 +820,7 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
     forms.add(word);
   }
   report.tableForms = tableForms.size;
-  /** graphies qui ont leur propre entrée retenue (lemme ou variante) */
-  const ownEntries = new Set();
-  for (const [word, value] of lemmaClass) if (value > CLASS.excluded) ownEntries.add(word);
-  return { forms, variants, lowercase, capitalised, properNouns, ownEntries, lemmasOf, report };
+  return { forms, variants, lowercase, capitalised, properNouns, ownVerbs, ownOthers, verbForms, lemmasOf, report };
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -730,50 +828,83 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
 /* ------------------------------------------------------------------------------------ */
 
 /**
+ * Noms communs du seul Wiktionnaire gardés bien qu'un nom propre du Wiktionnaire (ville
+ * étrangère, prénom, nom de famille, divinité, titre d'œuvre) s'écrive pareil : maison
+ * marocaine (riad ; prénom Riad), vin (claret ; communes de Claret), langues (sango, dieu
+ * Sango ; chamorro, nom de famille Chamorro), fête juive (purim), « une trâlée de gens »
+ * (Tralee, en Irlande), paradis d'Odin (walhalla), essart (sart), soldat moscovite
+ * (strélitz), guide de voyage antique (périégèse), ouvrier des salines (fèvre), employé de
+ * service au Maroc (chaouche), salut familier (kikou ; prénom Kikou).
+ */
+export const PROPER_NOUN_HOMOGRAPH_ALLOWED = [
+  'chamorro', 'chaouche', 'claret', 'fèvre', 'kikou', 'périégèse', 'purim', 'riad', 'sango', 'sart',
+  'strélitz', 'trâlée', 'walhalla',
+];
+
+/**
  * Le Wiktionnaire donne en minuscules des noms communs rares qui s'écrivent comme un nom
  * propre : « paul » (monnaie), « tokyo » (chrysanthème), « staline » (verre de vin),
  * « platon », « hong », « linux », et des formes comme « wikipédia » (de wikipédier) ou
  * « googlé » (de googler). En jeu, ils passeraient pour des noms propres. Une graphie du
- * seul Wiktionnaire dont la forme de jeu (sans accents) est aussi celle d'un nom propre
- * de Grammalecte ou du Wiktionnaire (lieu, personne, prénom, patronyme, sigle, marque ;
- * voir GRAMMALECTE_PROPER_NOUN_TAGS) n'est donc gardée que si la liste de base,
- * Grammalecte ou Morphalou la connaissent aussi (« pierre », « rio », « chopin » restent).
- * Les flexions d'un tel mot (« pauls », « tokyos ») partent avec lui, sauf si elles ont
- * leur propre entrée ou un autre lemme. Modifie `wiktionnaire.forms`.
+ * seul Wiktionnaire (absente de la liste de base, de Grammalecte et de Morphalou) dont la
+ * forme de jeu (sans accents) est celle d'un nom propre de Grammalecte ou du Wiktionnaire
+ * (lieu, personne, prénom, patronyme, sigle, marque ; voir GRAMMALECTE_PROPER_NOUN_TAGS)
+ * est donc écartée, avec trois règles :
+ * - un infinitif (entrée « verbe » du Wiktionnaire) n'est écarté que par un lieu, une
+ *   marque ou un nom de personne de Grammalecte (GRAMMALECTE_VERB_VETO_TAGS) : « twitter »
+ *   part ; « farmer », « moller », « kieffer » (noms de famille), « maxer », « anger »
+ *   (lieux du seul Wiktionnaire), « necker », « popper » (patronymes) restent ;
+ * - une conjugaison ou un participe n'est écarté que si sa propre forme de jeu est un nom
+ *   propre (« googlé », GOOGLE ; « bouteflika », de boutefliker) : les conjugaisons d'un
+ *   infinitif écarté restent (« twittait », « twittons ») ;
+ * - les flexions d'un nom ou d'un adjectif écarté (« pauls », « tokyos ») partent avec
+ *   lui, sauf si elles ont leur propre entrée ou un autre lemme.
+ * Une graphie de PROPER_NOUN_HOMOGRAPH_ALLOWED reste toujours. Modifie `wiktionnaire.forms`.
  *
  * @param {{ grammalecte: object, morphalou: object, wiktionnaire: object }} results
  * @param {Set<string>} baseWords mots normalisés de la liste de base
+ * @returns {string[]} graphies écartées
  */
 export function dropProperNounHomographs({ grammalecte, morphalou, wiktionnaire }, baseWords) {
   const elsewhere = new Set(baseWords);
   for (const form of grammalecte.forms) elsewhere.add(normalizeWord(form));
   for (const form of morphalou.forms) elsewhere.add(normalizeWord(form));
   // Comparaison sur la forme de jeu, sans accents : « googlé » (de googler) est GOOGLE.
-  const properNames = new Set();
-  for (const set of [grammalecte.properNouns, wiktionnaire.properNouns]) {
-    for (const form of set) {
-      const word = normalizeWord(form);
-      if (word) properNames.add(word);
+  const gameWords = (...sets) => {
+    const words = new Set();
+    for (const set of sets) {
+      for (const form of set) {
+        const word = normalizeWord(form);
+        if (word) words.add(word);
+      }
     }
-  }
+    return words;
+  };
+  const properNames = gameWords(grammalecte.properNouns, wiktionnaire.properNouns);
+  const verbNames = gameWords(grammalecte.verbVetoNouns ?? []);
+  const allowed = new Set(PROPER_NOUN_HOMOGRAPH_ALLOWED);
   const suspect = (form) => {
     const word = normalizeWord(form);
-    return properNames.has(word) && !elsewhere.has(word);
+    return properNames.has(word) && !elsewhere.has(word) && !allowed.has(form);
   };
   const dropped = [];
+  let inherited = 0;
   for (const form of [...wiktionnaire.forms]) {
-    if (elsewhere.has(normalizeWord(form))) continue;
-    let bad = suspect(form);
-    if (!bad && !wiktionnaire.ownEntries.has(form)) {
+    const word = normalizeWord(form);
+    if (elsewhere.has(word) || allowed.has(form)) continue;
+    if (wiktionnaire.ownVerbs.has(form) && !verbNames.has(word)) continue;
+    if (!properNames.has(word)) {
+      if (wiktionnaire.ownOthers.has(form) || wiktionnaire.verbForms.has(form)) continue;
       const lemmas = [wiktionnaire.lemmasOf.get(form) ?? []].flat();
-      bad = lemmas.length > 0 && lemmas.every(suspect);
+      if (lemmas.length === 0 || !lemmas.every(suspect)) continue;
+      inherited++;
     }
-    if (!bad) continue;
     wiktionnaire.forms.delete(form);
     dropped.push(form);
     drop(wiktionnaire.report, 'homographe d’un nom propre, Wiktionnaire seul');
   }
   wiktionnaire.report.properNounHomographs = dropped;
+  wiktionnaire.report.properNounInflections = inherited;
   return dropped;
 }
 
@@ -872,6 +1003,7 @@ function formatReport(name, result, sorted, baseWords, log) {
   }
   if (result.report.tableForms !== undefined) {
     log(`Formes tirées des tableaux de flexion : ${result.report.tableForms}.`);
+    log(`Variantes gardées comme graphies rectifiées de 1990 : ${result.report.reformVariants}.`);
   }
   for (const length of [2, 3]) {
     const list = fresh.filter((word) => word.length === length);
@@ -880,6 +1012,7 @@ function formatReport(name, result, sorted, baseWords, log) {
   if (result.report.properNounHomographs) {
     const homographs = frenchSort(result.report.properNounHomographs);
     log(`Homographes de noms propres écartés (${homographs.length}), par exemple : ${homographs.filter((_, i) => i % Math.ceil(homographs.length / 60) === 0).join(' ')}`);
+    log(`Dont flexions d'un nom ou d'un adjectif écarté : ${result.report.properNounInflections ?? 0}.`);
   }
   const short = frenchSort(result.report.shortDropped ?? []);
   log(`Mots courts écartés faute d'une deuxième source (${short.length}) : ${short.join(' ') || '(aucun)'}`);

@@ -52,3 +52,23 @@ froissartage
 chourrer
 gibbsite
 coloc
+
+# Homographes de noms propres que seul le Wiktionnaire donne (voir data/SOURCES.md) :
+# infinitifs homographes d'un nom de famille ou d'un lieu du seul Wiktionnaire, leurs
+# conjugaisons, et noms communs de PROPER_NOUN_HOMOGRAPH_ALLOWED
+moller
+mollait
+farmer
+farmons
+kieffer
+maxer
+anger
+twittait
+riad
+riads
+claret
+sango
+chamorro
+trâlée
+purim
+walhalla

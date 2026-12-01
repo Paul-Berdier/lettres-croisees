@@ -36,3 +36,4 @@ id	fid	Flexion	Lemme	Étiquettes	Métagraphe (β)	Metaphone2	Notes	Sémantique	�
 26	26	courriel	courriel	nom mas sg						*	1
 27	27	bō	bō	nom mas inv						*	1
 28	28	œuf	œuf	nom mas sg						*	1
+29	29	Twitter	Twitter	npr mas inv						*	1

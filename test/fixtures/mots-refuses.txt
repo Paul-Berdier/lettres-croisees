@@ -134,6 +134,28 @@ reconduissent
 lecteurice
 toustes
 
+# Fautes et variantes que le Wiktionnaire est seul à donner (gloses « Orthographe non
+# conventionnelle de », « Graphie alternative à … non-approuvée », « Variante orthographique
+# du nom », « Faute de prononciation et d’orthographe de », « Orthographe parfois rencontrée
+# pour » : voir VARIANT_OF_GLOSS et MISSPELLING_GLOSS dans scripts/build-lexiques.mjs)
+rattrapper
+dimention
+autocthone
+autocthones
+pestacle
+pestacles
+troix
+redéclancher
+redéclanchait
+assujétir
+pathogénécité
+acastiller
+alable
+camenbert
+aréoport
+kirielle
+reléguable
+
 # Langage SMS et abréviations du Wiktionnaire
 kdo
 koi
