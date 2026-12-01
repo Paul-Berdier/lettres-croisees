@@ -138,7 +138,7 @@ Railway à partir du 1er décembre 2026.
 | Réglage | Valeur | Pourquoi |
 | --- | --- | --- |
 | Volume | monté sur `/data` | les salons sont sauvegardés dans `/data/salons` |
-| Commande de démarrage | `node src/server.js` | le signal d'arrêt arrive directement à Node, sans passer par npm |
+| Commande de démarrage | `exec node src/server.js` | le signal d'arrêt arrive directement à Node. Avec la commande par défaut (`npm run start`), npm le passe à un `sh` qui s'arrête sans le transmettre : ni sauvegarde finale, ni annonce aux joueurs. Railpack lance la commande dans un shell, d'où `exec` |
 | Contrôle de santé | chemin `/health`, délai 60 s | le service n'est ouvert qu'une fois les salons relus |
 | Politique de redémarrage | `ON_FAILURE`, 5 tentatives au plus | après un plantage, le service repart et restaure les parties |
 | Variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `10` | temps entre la demande d'arrêt (SIGTERM) et l'arrêt forcé ; la valeur par défaut, 0, ne laisse pas le temps de sauvegarder |
