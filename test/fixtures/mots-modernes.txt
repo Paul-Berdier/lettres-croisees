@@ -72,3 +72,14 @@ chamorro
 trâlée
 purim
 walhalla
+
+# Voisins des règles nadsat et des marques, qui restent (voir data/SOURCES.md) : le sens
+# courant de « charlot », « dacodac » (familier), le nom de l'argot lui-même, « picasser »
+# (cri du pivert) et les mots tirés d'une marque devenue nom commun
+charlot
+dacodac
+nadsat
+picasser
+picassure
+karchériser
+scotcher

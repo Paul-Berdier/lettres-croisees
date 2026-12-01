@@ -98,7 +98,8 @@ export const SOURCES = {
       'noms propres, symboles, lettres, préfixes, suffixes, locutions, abréviations, sigles, ' +
       'langage SMS, argot Internet, fautes d’orthographe, termes non standards, formes du ' +
       'français inclusif, graphies anciennes, noms de lettres, gentilés de localités, variantes, ' +
-      'formes de lemmes écartés, formes refusées par le filtre Grammalecte, homographes de ' +
+      'vocabulaire nadsat de L’Orange mécanique, mots formés sur les marques Google, Qwant et ' +
+      'Picasa, formes de lemmes écartés, formes refusées par le filtre Grammalecte, homographes de ' +
       'noms propres absents des autres sources, mots de 2 ou 3 lettres absents des autres sources',
   },
 };
@@ -466,6 +467,39 @@ export const WIKTIONNAIRE_EXCLUDED_SENSE_CATEGORIES = [
   'Français moderne d’avant 1835',
   'Genre neutre en français inclusif',
 ];
+/**
+ * Vocabulaire nadsat, l'argot anglo-russe inventé par Anthony Burgess pour L'Orange mécanique
+ * et repris par sa traduction française (dévotchka, moloko, droogies, bratchni, bézoumni,
+ * tolchoquer…) : des créations d'un seul livre, pas des mots du français. Un sens est écarté
+ * si sa glose commence par « (nadsat) », ou s'il est marqué néologisme dans une entrée dont
+ * l'étymologie cite L'Orange mécanique ; leurs formes partent avec eux. Les autres sens de ces
+ * entrées restent : « charlot » garde son sens courant (individu qui manque de sérieux), et
+ * « dacodac », popularisé par le doublage du film mais familier et non marqué néologisme,
+ * reste aussi. « britva », que le Wiktionnaire ne rattache qu'au russe, est dans
+ * data/retraits.txt.
+ */
+const NADSAT_GLOSS = /^\(nadsat\)/i;
+const NADSAT_ETYMOLOGY = /orange mécanique|\bnadsat\b/i;
+/**
+ * Mots formés sur les noms de marque Google, Qwant (moteurs de recherche) et Picasa (logiciel
+ * de photos), que le jeu refuse comme noms propres : googler, googliser, qwanter, picaser et
+ * les autres mots de ces familles, que seul le Wiktionnaire donne. Comme pour tout lemme
+ * écarté, leurs formes (conjugaisons, pluriels, féminins) partent avec eux. La liste nomme
+ * des lemmes, pas des débuts de mots : « picasser » (cri du pivert) et ses dérivés restent.
+ * Les mots tirés d'une marque devenue nom commun (scotcher, klaxonner, karchériser) restent.
+ */
+export const WIKTIONNAIRE_BRAND_LEMMAS = [
+  // Google
+  'googler', 'googliser', 'googleliser', 'googeliser', 'googoliser', 'googlesier', 'googlifier',
+  'googloter', 'googletraduire', 'gougueler', 'gougueuler', 'googueuliser', 'dégoogler',
+  'dégoogliser', 'dégooglifier', 'dégoogleliser', 'dégoogoliser', 'dégoogueuliser', 'googleur',
+  'googlage', 'googlable', 'googleable', 'googlisation', 'dégooglisation', 'googlisme',
+  'googlewhack', 'gougueule', 'gougueulage',
+  // Qwant
+  'qwanter', 'qwantiser',
+  // Picasa
+  'picaser',
+];
 /** Étiquettes libres (raw_tags) de sens qui écartent le sens. */
 const EXCLUDED_RAW_TAGS = new Set([
   'orthographe d’avant 1835',
@@ -588,9 +622,17 @@ const CLASS = { excluded: 0, variant: 1, lemma: 2 };
 
 const categoryNames = (item) => item.categories?.map((category) => category.name ?? category) ?? [];
 
-function senseRejection(sense) {
+/**
+ * Motif du rejet d'un sens, ou null s'il est retenu.
+ * @param {object} sense sens kaikki.org
+ * @param {boolean} [nadsatEntry] l'étymologie de l'entrée cite L'Orange mécanique (NADSAT_ETYMOLOGY)
+ */
+function senseRejection(sense, nadsatEntry = false) {
   const gloss = sense.glosses?.[0] ?? '';
   if (sense.tags?.includes('abbreviation')) return 'sens abréviation';
+  if (NADSAT_GLOSS.test(gloss) || (nadsatEntry && sense.tags?.includes('neologism'))) {
+    return 'sens nadsat (L’Orange mécanique)';
+  }
   const category = categoryNames(sense).find((name) => WIKTIONNAIRE_EXCLUDED_SENSE_CATEGORIES.includes(name));
   if (category) return `sens « ${category} »`;
   const rawTag = sense.raw_tags?.find((tag) => EXCLUDED_RAW_TAGS.has(tag));
@@ -644,6 +686,7 @@ export function isVariantSense(sense) {
  */
 export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants = false } = {}) {
   const excludedPos = new Set(WIKTIONNAIRE_EXCLUDED_POS);
+  const brandLemmas = new Set(WIKTIONNAIRE_BRAND_LEMMAS);
   const report = createReport();
   const lowercase = new Set();
   const capitalised = new Set();
@@ -711,6 +754,11 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
       drop(report, problem);
       continue;
     }
+    if (brandLemmas.has(word)) {
+      drop(report, 'entrée formée sur une marque');
+      raise(lemmaClass, word, CLASS.excluded);
+      continue;
+    }
     const categories = categoryNames(entry);
     const apocope = categories.includes(WIKTIONNAIRE_APOCOPE_CATEGORY);
     const entryCategory = entry.tags?.includes('abbreviation')
@@ -726,8 +774,9 @@ export async function filterWiktionnaire(lines, { veto = new Set(), keepVariants
     }
     let best = -1;
     let rejection = null;
+    const nadsatEntry = NADSAT_ETYMOLOGY.test((entry.etymology_texts ?? []).join(' '));
     for (const sense of entry.senses ?? []) {
-      const rejected = senseRejection(sense);
+      const rejected = senseRejection(sense, nadsatEntry);
       if (rejected) {
         rejection ??= rejected;
         continue;
@@ -845,7 +894,7 @@ export const PROPER_NOUN_HOMOGRAPH_ALLOWED = [
  * Le Wiktionnaire donne en minuscules des noms communs rares qui s'écrivent comme un nom
  * propre : « paul » (monnaie), « tokyo » (chrysanthème), « staline » (verre de vin),
  * « platon », « hong », « linux », et des formes comme « wikipédia » (de wikipédier) ou
- * « googlé » (de googler). En jeu, ils passeraient pour des noms propres. Une graphie du
+ * « bouteflika » (de boutefliker). En jeu, ils passeraient pour des noms propres. Une graphie du
  * seul Wiktionnaire (absente de la liste de base, de Grammalecte et de Morphalou) dont la
  * forme de jeu (sans accents) est celle d'un nom propre de Grammalecte ou du Wiktionnaire
  * (lieu, personne, prénom, patronyme, sigle, marque ; voir GRAMMALECTE_PROPER_NOUN_TAGS)
@@ -855,7 +904,7 @@ export const PROPER_NOUN_HOMOGRAPH_ALLOWED = [
  *   part ; « farmer », « moller », « kieffer » (noms de famille), « maxer », « anger »
  *   (lieux du seul Wiktionnaire), « necker », « popper » (patronymes) restent ;
  * - une conjugaison ou un participe n'est écarté que si sa propre forme de jeu est un nom
- *   propre (« googlé », GOOGLE ; « bouteflika », de boutefliker) : les conjugaisons d'un
+ *   propre (« wikipédia », WIKIPEDIA ; « bouteflika », de boutefliker) : les conjugaisons d'un
  *   infinitif écarté restent (« twittait », « twittons ») ;
  * - les flexions d'un nom ou d'un adjectif écarté (« pauls », « tokyos ») partent avec
  *   lui, sauf si elles ont leur propre entrée ou un autre lemme.
@@ -869,7 +918,7 @@ export function dropProperNounHomographs({ grammalecte, morphalou, wiktionnaire 
   const elsewhere = new Set(baseWords);
   for (const form of grammalecte.forms) elsewhere.add(normalizeWord(form));
   for (const form of morphalou.forms) elsewhere.add(normalizeWord(form));
-  // Comparaison sur la forme de jeu, sans accents : « googlé » (de googler) est GOOGLE.
+  // Comparaison sur la forme de jeu, sans accents : « wikipédia » (de wikipédier) est WIKIPEDIA.
   const gameWords = (...sets) => {
     const words = new Set();
     for (const set of sets) {

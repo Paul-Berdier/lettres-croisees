@@ -161,3 +161,53 @@ kdo
 koi
 foto
 rdv
+
+# Abréviations typographiques et fragments d'élision que seule la liste de base donne
+# (DEFAULT_EXCLUSIONS de src/dictionary.js)
+fig
+janv
+juill
+lat
+réf
+men
+jusqu
+lorsqu
+
+# Fragments latins et italiens (data/retraits.txt)
+dei
+più
+
+# Vocabulaire nadsat de L'Orange mécanique : règle de scripts/build-lexiques.mjs, avec les
+# formes de ses lemmes ; « britva » est dans data/retraits.txt
+dévotchka
+dévotchkas
+bratchni
+bratchnis
+bézoumni
+bézoumnie
+moloko
+droogies
+tolchoquer
+tolchoquait
+golivok
+gulliver
+bidonsker
+brossater
+britva
+britvas
+
+# Mots formés sur les marques Google, Qwant et Picasa, refusées comme noms propres
+# (WIKTIONNAIRE_BRAND_LEMMAS de scripts/build-lexiques.mjs), avec leurs formes
+googler
+googlerai
+googliser
+googlisons
+googleliser
+googleur
+googlable
+dégoogliser
+qwanter
+qwantons
+qwantiser
+picaser
+picasait

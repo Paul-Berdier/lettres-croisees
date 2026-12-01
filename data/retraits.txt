@@ -8,3 +8,7 @@ JOURNALS  # pluriel fautif de journal (Morphalou 2 ; le Wiktionnaire le donne co
 BECAUSE   # anglais non francisé (DELA via Morphalou, Wiktionnaire)
 WHAT      # anglais non francisé (Wiktionnaire)
 AUTHENCITE  # « authencité », faute pour « authenticité » que le Wiktionnaire donne comme rare
+DEI       # fragment latin (« agnus dei », « opus dei »), adjectif invariable de Grammalecte et Morphalou
+PIU       # « più », adverbe italien des indications musicales (« più forte ») : Morphalou, Wiktionnaire
+BRITVA    # « rasoir » en nadsat (L'Orange mécanique) ; le Wiktionnaire ne le rattache qu'au russe,
+BRITVAS   # la règle nadsat de scripts/build-lexiques.mjs ne le reconnaît donc pas

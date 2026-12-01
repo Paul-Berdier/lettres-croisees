@@ -147,8 +147,11 @@ test('sans aucun lexique : un avertissement par fichier et la liste de base seul
   }
   const oldExclusions = ['CC', 'CF', 'CG', 'CH', 'CL', 'CM', 'DG', 'DL', 'DM', 'KG', 'KM', 'MG', 'MS'];
   for (const raw of [...oldExclusions, ...readList('retraits.txt')]) before.delete(normalizeWord(raw));
-  const newlyExcluded = ['DEP', 'DIV', 'EME', 'ETC', 'MIN', 'PH', 'VAR'].filter((w) => before.has(w));
-  assert.equal(newlyExcluded.length, 7);
+  // Abréviations typographiques, puis fragments d'élision (JUSQU, LORSQU) de la liste de base.
+  const newlyExcluded = [
+    'DEP', 'DIV', 'EME', 'ETC', 'MIN', 'PH', 'VAR', 'FIG', 'JANV', 'JUILL', 'LAT', 'REF', 'MEN', 'JUSQU', 'LORSQU',
+  ].filter((w) => before.has(w));
+  assert.equal(newlyExcluded.length, 15);
   assert.equal(base.size, before.size - newlyExcluded.length);
   // Sans lexique hors vocabulaire courant, coreWords() parcourt tout le dictionnaire.
   assert.equal(base.coreSize, base.size);

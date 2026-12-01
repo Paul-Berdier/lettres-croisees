@@ -34,7 +34,9 @@ les seules graphies d'un mot (titres d'entrée et formes des tableaux de flexion
 - écarte les noms propres, symboles, lettres, préfixes et suffixes, locutions,
   abréviations, sigles, langage SMS et argot Internet, fautes d'orthographe, termes non
   standards, formes du français inclusif, graphies anciennes (avant 1835), noms de lettres,
-  gentilés de localités, variantes orthographiques et formes des lemmes écartés ;
+  gentilés de localités, variantes orthographiques, vocabulaire nadsat de L'Orange
+  mécanique, mots formés sur les marques Google, Qwant et Picasa, et formes des lemmes
+  écartés ;
 - écarte les mots que le lexique Grammalecte refuse (nom propre, sigle, symbole…), les
   homographes de noms propres qu'aucune autre source ne donne, et les mots de 2 ou 3
   lettres qu'aucune autre source ne donne ;

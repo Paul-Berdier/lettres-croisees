@@ -22,10 +22,20 @@ export const LEXICONS = [
   { file: WIKTIONNAIRE_FILE, core: false },
 ];
 
-/** Abréviations (unités, sigles) présentes dans la liste source mais refusées en jeu. */
+/**
+ * Abréviations et fragments présents dans la liste source (an-array-of-french-words) mais
+ * refusés en jeu, quelle que soit la liste qui les donne.
+ */
 const DEFAULT_EXCLUSIONS = [
+  // Unités et sigles
   'CC', 'CF', 'CG', 'CH', 'CL', 'CM', 'DG', 'DL', 'DM', 'KG', 'KM', 'MG', 'MS',
+  // Abréviations typographiques
   'DEP', 'DIV', 'EME', 'ETC', 'MIN', 'PH', 'VAR',
+  // Abréviations typographiques que seule la liste de base donne, sans confirmation d'une
+  // source libre : « fig. » (figure), « janv. », « juill. », « lat. » (latin), « réf. », « men. »
+  'FIG', 'JANV', 'JUILL', 'LAT', 'REF', 'MEN',
+  // Fragments d'élision : « jusqu' » et « lorsqu' » ne s'écrivent jamais seuls
+  'JUSQU', 'LORSQU',
 ];
 
 const frenchOrder = new Intl.Collator('fr');

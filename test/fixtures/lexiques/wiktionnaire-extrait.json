@@ -24,6 +24,32 @@
       { "form": "googlé", "tags": ["participle", "past"] },
       { "form": "je googlerai", "tags": ["indicative", "future"] }
     ] },
+  { "word": "picaser", "lang_code": "fr", "pos": "verb", "etymology_texts": ["De Picasa."],
+    "senses": [{ "glosses": ["Stocker et gérer des photos avec le logiciel Picasa."] }],
+    "forms": [{ "form": "il/elle/on picasait", "tags": ["indicative", "imperfect"] }] },
+  { "word": "picasser", "lang_code": "fr", "pos": "verb", "senses": [{ "glosses": ["Pousser son cri, en parlant du pivert."] }] },
+  { "word": "Wikipédia", "lang_code": "fr", "pos": "name", "senses": [{ "glosses": ["Encyclopédie collaborative en ligne."] }] },
+  { "word": "wikipédier", "lang_code": "fr", "pos": "verb", "senses": [{ "glosses": ["Rédiger des articles de Wikipédia."] }],
+    "forms": [
+      { "form": "il/elle/on wikipédia", "tags": ["indicative", "past"] },
+      { "form": "il/elle/on wikipédiait", "tags": ["indicative", "imperfect"] }
+    ] },
+  { "word": "moloko", "lang_code": "fr", "pos": "noun", "senses": [{ "glosses": ["(nadsat) Lait."] }],
+    "forms": [{ "form": "molokos", "tags": ["plural"] }] },
+  { "word": "bratchni", "lang_code": "fr", "pos": "noun",
+    "etymology_texts": ["Néologisme créé pour le livre L’Orange mécanique d’Anthony Burgess."],
+    "senses": [{ "glosses": ["Fumier, salopard."], "tags": ["neologism"] }] },
+  { "word": "bratchnis", "lang_code": "fr", "pos": "noun",
+    "senses": [{ "glosses": ["Pluriel de bratchni."], "tags": ["form-of"], "form_of": [{ "word": "bratchni" }] }] },
+  { "word": "charlot", "lang_code": "fr", "pos": "noun",
+    "etymology_texts": ["Du personnage Charlot. Le néologisme fut créé pour le livre L’Orange mécanique d’Anthony Burgess."],
+    "senses": [
+      { "glosses": ["Individu qui manque de sérieux."], "tags": ["familiar"] },
+      { "glosses": ["Chapelain, aumônier."], "tags": ["neologism"] }
+    ] },
+  { "word": "dacodac", "lang_code": "fr", "pos": "intj",
+    "etymology_texts": ["Variation fantaisiste de d’accord, popularisée par la version française du film Orange mécanique."],
+    "senses": [{ "glosses": ["D’accord."], "tags": ["colloquial", "dated"] }] },
   { "word": "Bahaméen", "lang_code": "fr", "pos": "name", "senses": [{ "glosses": ["Habitant ou originaire des Bahamas."] }] },
   { "word": "bahaméen", "lang_code": "fr", "pos": "adj", "senses": [{ "glosses": ["Relatif aux Bahamas."] }],
     "forms": [{ "form": "bahaméenne", "tags": ["singular", "feminine"] }] },

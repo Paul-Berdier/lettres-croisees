@@ -12,6 +12,7 @@ import {
   HeaderError,
   PROPER_NOUN_HOMOGRAPH_ALLOWED,
   SOURCES,
+  WIKTIONNAIRE_BRAND_LEMMAS,
   conjugatedForm,
   dropProperNounHomographs,
   fileHeader,
@@ -186,12 +187,20 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
   const { veto } = await filterGrammalecte(lines(GRAMMALECTE_TXT));
   const result = await filterWiktionnaire(WIKTIONNAIRE_LINES, { veto });
   assert.deepEqual(sorted(result.forms), [
-    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'coloc', 'crick', 'cricks',
-    'croziflette', 'désébouriffer', 'désébourifferai', 'ej', 'googler', 'googlerai', 'googlé',
-    'interpeler', 'interpellent', 'interpeller', 'interpèlent', 'maison', 'maisons', 'mollait', 'moller',
-    'paul', 'pauls', 'redémascler', 'redémasclâmes', 'riad', 'riads', 'scoot', 'streetball', 'traduire',
-    'traduisîmes', 'twittait', 'twitter', 'wu', 'yo',
+    'bahaméen', 'bahaméenne', 'binge', 'binger', 'bingions', 'bingé', 'charlot', 'coloc', 'crick', 'cricks',
+    'croziflette', 'dacodac', 'désébouriffer', 'désébourifferai', 'ej', 'interpeler', 'interpellent',
+    'interpeller', 'interpèlent', 'maison', 'maisons', 'mollait', 'moller', 'paul', 'pauls', 'picasser',
+    'redémascler', 'redémasclâmes', 'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes',
+    'twittait', 'twitter', 'wikipédia', 'wikipédiait', 'wikipédier', 'wu', 'yo',
   ]);
+  // Marques (WIKTIONNAIRE_BRAND_LEMMAS) : googler et picaser partent avec leurs formes ;
+  // « picasser » (cri du pivert) n'est pas visé.
+  assert.ok(WIKTIONNAIRE_BRAND_LEMMAS.includes('googler') && WIKTIONNAIRE_BRAND_LEMMAS.includes('picaser'));
+  for (const form of ['googler', 'googlerai', 'googlé', 'picaser', 'picasait']) assert.ok(!result.forms.has(form), form);
+  // Nadsat : glose « (nadsat) » (moloko), ou néologisme d'une entrée dont l'étymologie cite
+  // L'Orange mécanique (bratchni), avec leurs formes. « charlot » garde son sens courant ;
+  // « dacodac », familier et non marqué néologisme, reste.
+  for (const form of ['moloko', 'molokos', 'bratchni', 'bratchnis']) assert.ok(!result.forms.has(form), form);
   // Variantes : « Variante de grizzly » (alt-of), « Variante orthographique du nom autochtone »,
   // « Variante du verbe assujettir », avec leurs formes. Restent : une variante de plat ou de
   // sport (croziflette, streetball), de registre (scoot) et la graphie de 1990 « interpeler »,
@@ -203,7 +212,7 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
     assert.ok(!result.forms.has(form), form);
   }
   // Les gentilés à majuscule ne sont pas des noms propres au sens de la règle des homographes.
-  assert.deepEqual(sorted(result.properNouns), ['crick', 'möller', 'paris', 'paul', 'riad']);
+  assert.deepEqual(sorted(result.properNouns), ['crick', 'möller', 'paris', 'paul', 'riad', 'wikipédia']);
   // Natures des lectures, pour la règle des homographes.
   assert.ok(result.ownVerbs.has('moller') && result.verbForms.has('mollait') && !result.lemmasOf.has('mollait'));
   assert.ok(result.ownOthers.has('paul') && result.lemmasOf.get('pauls') === 'paul');
@@ -213,8 +222,10 @@ test('Wiktionnaire : natures, catégories, gloses, variantes et formes des table
   for (const [reason, count] of Object.entries({
     'JSON illisible': 1,
     'autre langue': 1,
-    majuscule: 6,
+    majuscule: 7,
     'nature prefix': 1,
+    'entrée formée sur une marque': 2,
+    'sens nadsat (L’Orange mécanique)': 2,
     injouable: 1,
     'lettre étrangère': 1,
     'entrée « Fautes volontaires en français »': 1,
@@ -260,14 +271,15 @@ test('règles entre sources : homographes de noms propres, puis mots courts', as
   const results = await filterAll();
   const homographs = dropProperNounHomographs(results, BASE);
   // « paul » (monnaie, prénom Paul) et son pluriel, « crick » (village de Crick) et son pluriel,
-  // le participe « googlé » (GOOGLE) et l'infinitif « twitter » (Twitter, npr de Grammalecte).
-  assert.deepEqual(sorted(homographs), ['crick', 'cricks', 'googlé', 'paul', 'pauls', 'twitter']);
+  // la conjugaison « wikipédia » (WIKIPEDIA, nom propre du Wiktionnaire) et l'infinitif
+  // « twitter » (Twitter, npr de Grammalecte).
+  assert.deepEqual(sorted(homographs), ['crick', 'cricks', 'paul', 'pauls', 'twitter', 'wikipédia']);
   assert.equal(results.wiktionnaire.report.properNounInflections, 2);
-  // Restent : « googler » et « bahaméen » ; les conjugaisons d'un infinitif écarté
-  // (« twittait ») ; un infinitif homographe d'un simple nom de famille du Wiktionnaire
-  // (« moller », Möller) et ses conjugaisons ; un mot de PROPER_NOUN_HOMOGRAPH_ALLOWED
-  // (« riad », prénom Riad) et son pluriel.
-  for (const form of ['googler', 'googlerai', 'bahaméen', 'twittait', 'moller', 'mollait', 'riad', 'riads']) {
+  // Restent : l'infinitif « wikipédier », ses autres conjugaisons et « bahaméen » ; les
+  // conjugaisons d'un infinitif écarté (« twittait ») ; un infinitif homographe d'un simple nom
+  // de famille du Wiktionnaire (« moller », Möller) et ses conjugaisons ; un mot de
+  // PROPER_NOUN_HOMOGRAPH_ALLOWED (« riad », prénom Riad) et son pluriel.
+  for (const form of ['wikipédier', 'wikipédiait', 'bahaméen', 'twittait', 'moller', 'mollait', 'riad', 'riads']) {
     assert.ok(results.wiktionnaire.forms.has(form), form);
   }
   assert.ok(PROPER_NOUN_HOMOGRAPH_ALLOWED.includes('riad'));
@@ -369,10 +381,11 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
     [GRAMMALECTE_FILE]: ['aimé', 'aimer', 'courriel', 'maison', 'maisons', 'œuf', 'pst', 'radio', 'sept', 'ud', 'wu'],
     [MORPHALOU_FILE]: ['aimé', 'aimer', 'désâmer', 'désâmez', 'maison', 'maisons', 'ud', 'wu', 'yo'],
     [WIKTIONNAIRE_FILE]: [
-      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'coloc', 'croziflette',
-      'désébouriffer', 'désébourifferai', 'googler', 'googlerai', 'interpèlent', 'interpeler',
-      'interpellent', 'interpeller', 'maison', 'maisons', 'mollait', 'moller', 'redémasclâmes',
-      'redémascler', 'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes', 'twittait', 'wu', 'yo',
+      'bahaméen', 'bahaméenne', 'binge', 'bingé', 'binger', 'bingions', 'charlot', 'coloc', 'croziflette',
+      'dacodac', 'désébouriffer', 'désébourifferai', 'interpèlent', 'interpeler', 'interpellent',
+      'interpeller', 'maison', 'maisons', 'mollait', 'moller', 'picasser', 'redémasclâmes', 'redémascler',
+      'riad', 'riads', 'scoot', 'streetball', 'traduire', 'traduisîmes', 'twittait', 'wikipédiait',
+      'wikipédier', 'wu', 'yo',
     ],
   };
   for (const [file, words] of Object.entries(expected)) {
@@ -391,15 +404,17 @@ test('main : trois fichiers triés, dédoublonnés, avec en-tête, identiques d�
   const report = log.lines.join('\n');
   assert.match(report, /Lignes lues : 29\. Formes gardées : 11/);
   assert.match(report, /forme suivie de « -je » \(1isg\) : 1/);
-  assert.match(report, /Homographes de noms propres écartés \(6\), par exemple : crick cricks googlé paul pauls twitter/);
+  assert.match(report, /Homographes de noms propres écartés \(6\), par exemple : crick cricks paul pauls twitter wikipédia/);
+  assert.match(report, /entrée formée sur une marque : 2/);
+  assert.match(report, /sens nadsat \(L’Orange mécanique\) : 2/);
   assert.match(report, /Dont flexions d'un nom ou d'un adjectif écarté : 2\./);
   assert.match(report, /Variantes gardées comme graphies rectifiées de 1990 : 1\./);
   assert.match(report, /Mots courts écartés faute d'une deuxième source \(1\) : big/);
   assert.match(report, /Nouveaux mots de 2 lettres \(3\) : UD WU YO/);
   assert.match(report, /Mots ajoutés au dictionnaire par ce lexique \(après les précédents\) : 7 ; total : 12\./);
-  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 26 mots (BINGE pour binge et bingé).
+  // Morphalou ajoute DESAMER, DESAMEZ et YO ; le Wiktionnaire 29 mots (BINGE pour binge et bingé).
   assert.match(report, /: 3 ; total : 15\./);
-  assert.match(report, /: 26 ; total : 41\./);
+  assert.match(report, /: 29 ; total : 44\./);
 
   // Mêmes entrées, même date : mêmes octets.
   const again = tempDir();

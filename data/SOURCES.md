@@ -10,11 +10,12 @@ dictionnaire officiel des compétitions (ODS) n'est pas libre : il n'est pas uti
 | paquet npm `an-array-of-french-words` | liste « Letterpress » de Loren Brichter | CC0 1.0 (paquet MIT) | 311 509 (base) |
 | `data/grammalecte-mots.txt.gz` | Lexique Grammalecte 7.7 | MPL-2.0 | + 97 656 |
 | `data/morphalou-mots.txt.gz` | Morphalou 3.1 (ATILF) | LGPL-LR | + 227 524 |
-| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 671 563 |
+| `data/wiktionnaire-mots.txt.gz` | Wiktionnaire, extraction kaikki.org | CC BY-SA 4.0 | + 670 769 |
 
 « Mots ajoutés » compte les mots normalisés qu'un fichier apporte en plus des lignes
-précédentes, dans l'ordre de chargement. Avec `ajouts.txt` et `retraits.txt`, le
-dictionnaire compte 1 308 235 mots, contre 311 532 avec la liste de base seule.
+précédentes, dans l'ordre de chargement. Avec `ajouts.txt`, `retraits.txt` et les
+exclusions par défaut, le dictionnaire compte 1 307 429 mots, contre 311 524 avec la liste
+de base seule.
 
 ## Licences
 
@@ -36,9 +37,13 @@ dictionnaire compte 1 308 235 mots, contre 311 532 avec la liste de base seule.
 ## Vocabulaire courant de l'adversaire ordinateur
 
 `coreWords()` (dans `src/dictionary.js`) ne parcourt que la liste de base, `ajouts.txt`
-et le lexique Grammalecte, soit 409 163 mots. L'adversaire ordinateur doit s'en servir
-pour ne pas jouer des formes rares que seuls Morphalou ou le Wiktionnaire donnent
-(« désébourifferai », « redémasclâmes ») ; les joueurs, eux, peuvent les poser.
+et le lexique Grammalecte, soit 409 154 mots. L'adversaire ordinateur est construit sur
+ce seul vocabulaire (`createBot` dans `src/app.js`, appelé par `src/server.js`) : il ne
+joue jamais une forme rare que seuls Morphalou ou le Wiktionnaire donnent
+(« désébourifferai », « redémasclâmes ») ; les joueurs, eux, peuvent les poser, et
+l'arbitre les accepte. Au démarrage, le serveur affiche les deux tailles (« Dictionnaire
+chargé : 1 307 429 mots, dont 409 154 de vocabulaire courant », puis « Ordinateur prêt :
+409 154 mots »).
 
 ## Chaque fichier absent est ignoré
 
@@ -164,6 +169,34 @@ des variantes rares que l'on peut juger correctes : TCHATER (CHATER et TCHATTER 
 NIAULE (GNOLE reste), ESPERLUÈTE (ESPERLUETTE reste), ESPORT, SOUSESTIMER, ÉTATSUNIEN.
 Pour en accepter une, l'ajouter à `data/ajouts.txt`.
 
+**Vocabulaire nadsat.** L'argot anglo-russe inventé par Anthony Burgess pour L'Orange
+mécanique, repris par sa traduction française (dévotchka, moloko, droogies, bratchni,
+bézoumni, tolchoquer…), est écarté : ce sont les créations d'un seul livre, pas des mots
+du français. Un sens part si sa glose commence par « (nadsat) », ou s'il est marqué
+néologisme dans une entrée dont l'étymologie cite L'Orange mécanique ; les formes de ces
+lemmes partent avec eux. La règle écarte 29 entrées, dont 26 lemmes que le fichier gardait
+encore (les trois autres tombaient déjà pour une autre raison), avec leurs formes. Les
+autres sens de ces entrées restent : CHARLOT garde son sens courant (individu qui manque
+de sérieux), DACODAC (familier, popularisé par le doublage du film) et NADSAT (le nom de
+l'argot) restent aussi. BRITVA, que le Wiktionnaire ne rattache qu'au russe, est retiré
+par `data/retraits.txt`.
+
+**Mots formés sur une marque.** Les noms de marque sont refusés comme noms propres
+(GOOGLE, FACEBOOK…) ; par cohérence, les mots formés sur les marques Google, Qwant et
+Picasa, que seul le Wiktionnaire donne, le sont aussi : GOOGLER, GOOGLISER, QWANTER,
+PICASER, les autres mots de ces familles (GOOGLEUR, GOOGLABLE, DÉGOOGLISER, QWANTISER…) et
+toutes leurs formes. La liste `WIKTIONNAIRE_BRAND_LEMMAS` de `scripts/build-lexiques.mjs`
+nomme ces lemmes (32 entrées du Wiktionnaire) ; leurs formes partent avec eux, comme pour
+tout lemme écarté. Elle nomme des lemmes et non des débuts de mots : PICASSER (cri du
+pivert) et ses dérivés restent. Ce choix ne vise pas les mots tirés d'une marque devenue
+nom commun (SCOTCHER, KLAXONNER, KARCHÉRISER). Les mots tirés d'autres marques
+(TWITTAIT, FACEBOOKER, UBÉRISER, INSTAGRAMMABLE) restent pour l'instant, certains étant
+entrés dans l'usage (UBÉRISATION est dans Grammalecte) ; pour écarter une autre famille,
+ajouter ses lemmes à cette liste et reconstruire les fichiers.
+
+Ces deux règles (décembre 2026) retirent 837 graphies du fichier du Wiktionnaire,
+soit 794 mots de jeu ; les fichiers de Grammalecte et de Morphalou n'en sont pas changés.
+
 ### Règles entre sources
 
 - **Homographes de noms propres** : une graphie que seul le Wiktionnaire donne, et dont la
@@ -178,13 +211,14 @@ Pour en accepter une, l'ajouter à `data/ajouts.txt`.
     (noms de famille), MAXER, ANGER (lieux du seul Wiktionnaire), NECKER et POPPER
     (patronymes `patr` de Grammalecte) restent ;
   - une conjugaison ou un participe n'est écarté que si sa propre forme de jeu est un nom
-    propre (« googlé », GOOGLE ; « wikipédia », de wikipédier ; « bouteflika », de
-    boutefliker) : les conjugaisons d'un verbe écarté restent (TWITTAIT, MOLLAIT, FARMONS).
+    propre (« wikipédia », de wikipédier ; « bouteflika », de boutefliker) : les
+    conjugaisons d'un verbe écarté restent (TWITTAIT, MOLLAIT, FARMONS).
 
   Une courte liste de noms communs, `PROPER_NOUN_HOMOGRAPH_ALLOWED`, échappe à la règle :
   RIAD, CLARET, SANGO, CHAMORRO, PURIM, TRÂLÉE, WALHALLA, SART, STRÉLITZ, PÉRIÉGÈSE, FÈVRE,
-  CHAOUCHE, KIKOU. La règle écarte 4 793 graphies (3 125 homographes et 1 668 flexions),
-  contre 6 409 avant ces précisions : les conjugaisons perdues avec leur infinitif
+  CHAOUCHE, KIKOU. La règle écarte 4 787 graphies (3 120 homographes et 1 667 flexions ;
+  « googlé » et ses formes partent désormais avec googler, voir plus haut), contre 6 409
+  avant ces précisions : les conjugaisons perdues avec leur infinitif
   (3 210 formes de 1 534 lemmes : hayer, holder, farmer, moller…) et ces noms communs
   reviennent, soit environ 1 500 mots de jeu. D'autres vrais mots rares du seul
   Wiktionnaire partent encore (« gasconade », « chippendale », « crick ») : c'est le prix
@@ -197,7 +231,7 @@ Pour en accepter une, l'ajouter à `data/ajouts.txt`.
 Mots de 2 lettres acceptés (80) : AA AH AI AN AS AU AY BE BI BU CA CE CI DA DE DO DU EH EN
 ES ET EU EX FA FI GO HA HE HI HO IF IL IN JE KA LA LE LI LU MA ME MI MU NA NE NI NO NU OC
 OH OK OM ON OR OS OU PI PU QI RA RE RI RU SA SE SI SU TA TE TU UD UN US UT VA VE VU WU XI
-YO. Mots de 3 lettres : 594.
+YO. Mots de 3 lettres : 588.
 
 ## Mots composés
 
@@ -214,9 +248,13 @@ ou « weekend ».
 - Dans ces deux fichiers, « # » commence un commentaire. Redémarrez le serveur après
   une modification.
 - Quelques abréviations de la liste de base sont toujours retirées par le code
-  (`DEFAULT_EXCLUSIONS` dans `src/dictionary.js`), par exemple ETC, PH, MIN, KG ou CM.
-  Pour en autoriser une, il faut la retirer de cette liste : un ajout dans
-  `data/ajouts.txt` ne suffit pas.
+  (`DEFAULT_EXCLUSIONS` dans `src/dictionary.js`), par exemple ETC, PH, MIN, KG ou CM, les
+  abréviations typographiques qu'aucune source libre ne confirme (FIG, JANV, JUILL, LAT,
+  REF, MEN) et les fragments d'élision JUSQU et LORSQU. Pour en autoriser une, il faut la
+  retirer de cette liste : un ajout dans `data/ajouts.txt` ne suffit pas.
+- `data/retraits.txt` retire aussi quelques mots isolés des lexiques : des fautes
+  (VIENDEZ, JOURNALS), de l'anglais non francisé (BECAUSE, WHAT), des fragments latins
+  et italiens (DEI, PIU) et BRITVA (nadsat).
 
 Les listes `test/fixtures/mots-acceptes.txt`, `mots-modernes.txt` et `mots-refuses.txt`
 protègent le dictionnaire : `npm test` échoue et nomme les mots concernés si une
