@@ -2,6 +2,7 @@
 // Lettres croisées : interface du jeu (sans framework).
 
 import { rankPlayers, gameHighlights } from './ranking.js';
+import * as motion from './motion.js';
 
 const SESSION_KEY = 'lc:session';
 const PLACES_KEY = 'lc:places';
@@ -71,7 +72,6 @@ const state = {
   lastChatId: undefined,
   lastHistoryN: null,
   endDismissed: false,
-  freshCells: new Set(),
   /** Le serveur a annoncé un redémarrage (« serveur:arret ») : la reprise suivra. */
   restarting: false,
   /** Reprise automatique refusée pour de bon : { code } du salon perdu, affiché à l'accueil. */
@@ -183,9 +183,14 @@ function toast(text, kind = 'info', ms = 3600, { onClick, action, suffix } = {})
     });
   }
   box.append(el);
-  while (box.children.length > 3) box.firstElementChild.remove();
+  // Trois au plus : les plus anciennes s'en vont (celles qui partent déjà ne comptent plus).
+  const shown = [...box.querySelectorAll(':scope > .toast:not(.toast--leaving)')];
+  for (const old of shown.slice(0, -3)) motion.leaveToast(old);
   placeToasts(box, el);
-  setTimeout(() => el.remove(), ms);
+  // Animée par le script, pas par CSS : déplacée dans une boîte de dialogue et revenue (voir
+  // placeFeedback), elle ne rejoue pas son arrivée.
+  motion.enterToast(el);
+  setTimeout(() => motion.leaveToast(el), ms);
   return el;
 }
 
@@ -208,18 +213,22 @@ function placeToasts(box, el) {
   box.style.setProperty('--toast-bottom', `${Math.round(offset)}px`);
 }
 
+/**
+ * Demande au serveur. Les échecs propres au client (onglet remplacé, connexion perdue, délai
+ * dépassé) portent `local: true` : seul un refus du serveur dit quelque chose du coup lui-même.
+ */
 function send(event, payload = {}) {
   return new Promise((resolve) => {
     if (state.kicked) {
-      resolve({ ok: false, error: 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.' });
+      resolve({ ok: false, local: true, error: 'Cette partie est ouverte dans un autre onglet. Rechargez la page pour la reprendre ici.' });
       return;
     }
     if (!socket?.connected) {
-      resolve({ ok: false, error: 'Connexion au serveur perdue, nouvelle tentative en cours.' });
+      resolve({ ok: false, local: true, error: 'Connexion au serveur perdue, nouvelle tentative en cours.' });
       return;
     }
     socket.timeout(10000).emit(event, payload, (err, res) => {
-      resolve(err ? { ok: false, error: 'Le serveur ne répond pas. Réessayez.' } : res);
+      resolve(err ? { ok: false, local: true, error: 'Le serveur ne répond pas. Réessayez.' } : res);
     });
   });
 }
@@ -288,6 +297,8 @@ function forgetPlace(code) {
  * on réessaie quelques fois, puis à chaque reconnexion.
  */
 async function resume(code, token, { auto = false } = {}) {
+  // La place reprise s'affiche telle quelle : aucun mouvement avant la fin du premier rendu.
+  motion.hold();
   clearTimeout(resumeRetryTimer);
   resumeRetryTimer = null;
   state.resuming = true;
@@ -329,6 +340,8 @@ async function resume(code, token, { auto = false } = {}) {
   }
   // Sinon la connexion est tombée : l'événement « connect » relancera la reprise.
   render();
+  // Connexion retombée pendant la reprise : les mouvements attendent la prochaine.
+  if (socket?.connected) motion.release();
 }
 
 const lostRoomText = (code) =>
@@ -399,8 +412,14 @@ function onState(view) {
   }
   state.lastChatId = lastChat?.id ?? null;
 
-  const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0 };
+  const feedback = view.game ? syncGame(view.game, previous?.game) : { entries: [], taken: 0, takenIds: [], move: null };
   const turnBack = !wasMyTurn && isMyTurn() && Boolean(previous?.game) && !startedNow;
+
+  // Mouvements : seulement pour un changement vu en direct. Pas au premier état, ni à la
+  // reprise d'une place (le serveur envoie l'état avant de répondre : state.resuming est encore
+  // vrai), ni tant que les mouvements sont suspendus (chargement, coupure).
+  const live = Boolean(previous) && !state.resuming && motion.isOn();
+  if (live) planMotion(view, previous, feedback, { startedNow, endedNow });
 
   // Le coup adverse et « À vous de jouer » tiennent dans une seule notification : le texte
   // lu reste « Bob joue MOT : 12 points. À vous de jouer. ».
@@ -410,9 +429,9 @@ function onState(view) {
     const last = i === lines.length - 1;
     toast(line, 'info', 3600, turnBack && last ? { suffix: ' À vous de jouer.' } : {});
   });
-  if (feedback.taken) {
+  if (feedback.takenIds.length) {
     toast(
-      feedback.taken > 1
+      feedback.takenIds.length > 1
         ? 'Des cases de votre coup ont été prises : les lettres sont revenues sur votre chevalet.'
         : 'Une case de votre coup a été prise : la lettre est revenue sur votre chevalet.',
       'info',
@@ -433,7 +452,58 @@ function onState(view) {
   }
   // La fin de partie n'est pas annoncée à part : la boîte de résultats s'ouvre et prend le
   // focus, et les lecteurs d'écran lisent son titre et sa raison (aria-describedby).
-  if (state.freshCells.size) setTimeout(() => (state.freshCells = new Set()), 450);
+}
+
+/**
+ * Les mouvements d'un état reçu en direct, joués après le rendu (motion.afterRender) sur les
+ * nœuds à jour. Ils dépendent de ce qui vient de se passer (un coup, un score, la main qui
+ * passe, une arrivée), jamais du HTML : une discussion, un point de connexion, un onglet ou un
+ * changement de mise en page ne rejouent rien.
+ */
+function planMotion(view, previous, feedback, { startedNow, endedNow }) {
+  const g = view.game;
+  const before = previous.game;
+  const playing = g?.status === 'playing';
+  const { move } = feedback;
+  const own = Boolean(move) && move.playerId === view.you;
+
+  // Un coup posé (pas le dernier : la boîte de fin couvre le plateau).
+  if (playing && move?.type === 'play' && before?.status === 'playing') {
+    const cells = motion.readingOrder(g.lastMove);
+    // Le sien se pose (sans la cascade de l'adversaire), celui d'un autre arrive lettre à lettre.
+    motion.afterRender(() => (own ? motion.settleMove(cells) : motion.pose(cells)));
+    motion.afterRender(() => motion.flashWords(cells, state.config.premiums, { own }));
+    if (move.bingo) motion.afterRender(() => motion.burst(cells, { delay: own ? 0 : 160 }));
+  }
+
+  // Scores qui montent : le nombre compte jusqu'au nouveau total (le texte lu l'a déjà).
+  if (playing && before) {
+    const scores = new Map(before.players.map((p) => [p.id, p.score]));
+    const changes = g.players
+      .filter((p) => scores.has(p.id) && p.score > scores.get(p.id))
+      .map((p) => ({ id: p.id, from: scores.get(p.id), to: p.score }));
+    if (changes.length) motion.afterRender(() => motion.countScores(changes, { delay: own ? 0 : 80 }));
+  }
+
+  // La main passe (ou la partie commence) : le joueur qui doit jouer s'éclaire.
+  const turnChanged = playing && ((before?.status === 'playing' && before.currentPlayerId !== g.currentPlayerId) || startedNow);
+  if (turnChanged) {
+    const current = g.currentPlayerId;
+    const delay = move?.type === 'play' ? 120 : 0;
+    motion.afterRender(() => motion.glowTurn(current, { mine: current === view.you, delay }));
+  }
+
+  if (endedNow) motion.setEndReveal();
+
+  // Salon d'attente : chaque nouvel arrivant entre dans la liste (pas les départs).
+  if (previous.status === 'lobby' && view.status === 'lobby') {
+    const known = new Set(previous.players.map((p) => p.id));
+    const arrivals = view.players.filter((p) => !known.has(p.id)).map((p) => p.id);
+    if (arrivals.length) motion.afterRender(() => motion.arrive(arrivals));
+  }
+
+  // Lettres préparées dont la case vient d'être prise : elles rentrent au chevalet.
+  if (feedback.takenIds.length) motion.arm({ ids: feedback.takenIds });
 }
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -463,8 +533,10 @@ function openChat() {
 }
 
 /**
- * Met le coup en préparation d'accord avec l'état reçu. Renvoie les coups à annoncer et le
- * nombre de lettres préparées dont la case vient d'être prise par un adversaire.
+ * Met le coup en préparation d'accord avec l'état reçu. Renvoie les coups à annoncer
+ * (`entries`), les lettres préparées dont la case vient d'être prise par un adversaire
+ * (`takenIds`, et leur nombre `taken`), et le coup qui vient d'être joué (`move`) s'il est seul
+ * nouveau dans l'historique (sinon null : premier état, plusieurs coups d'un coup).
  */
 function syncGame(g, previousGame) {
   const rackIds = g.rack.map((t) => t.id);
@@ -473,7 +545,9 @@ function syncGame(g, previousGame) {
     ...rackIds.filter((id) => !state.rackOrder.includes(id)),
   ];
   const before = state.pending.length;
-  const taken = previousGame ? state.pending.filter((p) => rackIds.includes(p.tileId) && g.board[p.row][p.col]).length : 0;
+  const takenIds = previousGame
+    ? state.pending.filter((p) => rackIds.includes(p.tileId) && g.board[p.row][p.col]).map((p) => p.tileId)
+    : [];
   state.pending = state.pending.filter((p) => rackIds.includes(p.tileId) && !g.board[p.row][p.col]);
   state.typed = state.typed.filter((id) => state.pending.some((p) => p.tileId === id));
   if (!rackIds.includes(state.selectedTileId)) state.selectedTileId = null;
@@ -483,15 +557,9 @@ function syncGame(g, previousGame) {
   }
   if (state.cursor && g.board[state.cursor.row][state.cursor.col] && !previousGame) state.cursor = null;
 
-  state.freshCells = new Set();
-  if (previousGame) {
-    for (const { row, col } of g.lastMove) {
-      if (!previousGame.board[row][col]) state.freshCells.add(`${row},${col}`);
-    }
-  }
-
   const entries = [];
   const last = g.history.at(-1);
+  const move = previousGame && motion.isSingleNewMove(state.lastHistoryN, g.history) ? last : null;
   if (state.lastHistoryN === null) {
     state.lastHistoryN = last?.n ?? 0;
   } else if (last && last.n > state.lastHistoryN) {
@@ -504,7 +572,7 @@ function syncGame(g, previousGame) {
   if (state.pending.length !== before || (state.pending.length && previousGame?.turn !== g.turn)) {
     schedulePreview();
   }
-  return { entries, taken };
+  return { entries, taken: takenIds.length, takenIds, move };
 }
 
 const isMyTurnFor = (g) => g.status === 'playing' && g.currentPlayerId === me();
@@ -577,6 +645,8 @@ function render() {
     return;
   }
   rendering = true;
+  // Lettres déplacées par un geste : leur place avant le rendu, pour les y faire partir.
+  const before = motion.captureArmed();
   try {
     do {
       renderAgain = false;
@@ -586,6 +656,9 @@ function render() {
     rendering = false;
     focusOverride = null;
   }
+  // Le DOM est à jour : les lettres vont à leur nouvelle place, puis les effets de l'état reçu.
+  motion.moveTiles(before);
+  motion.flush();
   renderBanner();
   updateTimer();
 }
@@ -864,11 +937,15 @@ function announce(text) {
 
 let feedbackNodes = null;
 
-/** `leaving` : boîte dont le contenu va être réécrit, et qui ne doit donc rien garder. */
-function placeFeedback(leaving = null) {
+/**
+ * `leaving` : boîte dont le contenu va être réécrit, et qui ne doit donc rien garder.
+ * `opening` : boîte qui va s'ouvrir. Tout y entre avant showModal() : son premier style voit
+ * déjà une notification présente, et l'ouvre alors en fondu seul (voir .dialog, style.css).
+ */
+function placeFeedback(leaving = null, opening = null) {
   feedbackNodes ??= { banner: $('#banner'), toasts: $('#toasts'), status: $('#sr-status') };
   const { banner, toasts, status } = feedbackNodes;
-  const host = [$('#dialog'), $('#end-dialog')].find((dialog) => dialog?.open && dialog !== leaving);
+  const host = opening ?? [$('#dialog'), $('#end-dialog')].find((dialog) => dialog?.open && dialog !== leaving);
   // On ne déplace que ce qui n'est pas à sa place : une zone d'annonces déplacée est
   // recréée par les lecteurs d'écran.
   if (host) {
@@ -1429,8 +1506,7 @@ function boardCells(g) {
       let inner = '';
       let label = `Ligne ${r + 1}, colonne ${c + 1}`;
       if (placed) {
-        const extra = [last.has(key) ? 'tile--last' : '', state.freshCells.has(key) ? 'tile--fresh' : ''].join(' ');
-        inner = tileHtml(placed.letter, { blank: placed.blank, classes: extra });
+        inner = tileHtml(placed.letter, { blank: placed.blank, classes: last.has(key) ? 'tile--last' : '' });
         label += `, ${placed.letter}${placed.blank ? ' (joker)' : ''}${last.has(key) ? ', dernier coup' : ''}`;
       } else if (pend) {
         const blank = rack.get(pend.tileId)?.letter === '?';
@@ -2010,10 +2086,14 @@ function renderEnd(kind) {
   if (!dialog.open) {
     // Une autre boîte (règles, joker, confirmation) n'a plus lieu d'être : la partie est finie.
     if ($('#dialog').open) $('#dialog').close();
+    placeFeedback(null, dialog);
     dialog.showModal();
-    placeFeedback();
     dialog.scrollTop = 0;
     focusQuietly($('#end-title'));
+    // Partie finie sous les yeux du joueur : le classement se révèle du dernier au premier (pas
+    // à « Voir les résultats », ni après un rechargement, ni quand les votes de revanche
+    // réécrivent la boîte).
+    if (motion.takeEndReveal()) motion.revealRanking(dialog.querySelectorAll('.end-content .ranking > li'));
   }
 }
 
@@ -2098,6 +2178,8 @@ function updateTimer() {
   const s = String(remaining % 60).padStart(2, '0');
   el.textContent = `${m}:${s}`;
   el.classList.toggle('timer--low', remaining <= 15);
+  // Sous 15 secondes, le chronomètre bat chaque seconde (la couleur vient de .timer--low).
+  motion.pulseTimer(el, game().turn, remaining);
   if (isMyTurn()) warnTimer(game().turn, remaining);
 }
 
@@ -2445,8 +2527,12 @@ const placementsPayload = () => state.pending.map(({ tileId, row, col, letter })
 
 async function playMove() {
   if (!isMyTurn() || state.pending.length === 0) return;
+  // Une lettre encore en vol arrive tout de suite : le coup part tel qu'il est affiché.
+  motion.finishFlights();
   const res = await send('game:play', { placements: placementsPayload() });
   if (res.ok) {
+    // L'état du coup est déjà arrivé (le serveur l'envoie avant de répondre) : les lettres se
+    // sont posées, il ne reste que le message et le coup préparé à vider.
     const words = res.words.map((w) => w.word).join(', ');
     toast(`${words} : ${res.score} ${plural(res.score, 'point', 'points')}${res.bingo ? ', dont 50 de bonus' : ''}.`, 'success');
     state.pending = [];
@@ -2457,6 +2543,8 @@ async function playMove() {
     render();
   } else {
     toast(res.error, 'error', 5000);
+    // Refus du serveur (pas une connexion perdue) : les lettres du tour font non de la tête.
+    if (!res.local) motion.shake(document.querySelectorAll('#board .tile--pending'));
   }
 }
 
@@ -2485,8 +2573,8 @@ function openDialog(html, { onClose } = {}) {
       }, 0);
     }
   };
+  placeFeedback(null, dialog);
   dialog.showModal();
-  placeFeedback();
   const first = dialog.querySelector('[autofocus]');
   if (first && document.activeElement !== first) first.focus({ preventScroll: true });
   // Les règles sont longues : on les ouvre en haut, pas au bouton du bas.
@@ -2950,9 +3038,16 @@ function onFocusOut(event) {
 
 function onClick(event) {
   if (Date.now() < suppressClickUntil) return;
+  // Clic ou toucher (detail > 0) : les lettres déplacées y vont en mouvement. Au clavier, ou
+  // par el.click() (detail 0), tout change sur place, sans mouvement.
+  const gesture = event.detail > 0;
   const actionEl = event.target.closest('[data-action]');
   if (actionEl && !actionEl.disabled) {
-    actions[actionEl.dataset.action]?.(actionEl, event);
+    const action = actionEl.dataset.action;
+    if (gesture && action === 'shuffle') motion.arm({ rack: true });
+    // « Reprendre » : la dernière lettre posée rentre la première.
+    if (gesture && action === 'recall') motion.arm({ ids: state.pending.map((p) => p.tileId).reverse(), stagger: motion.DUR.recallStep });
+    actions[action]?.(actionEl, event);
     return;
   }
   const g = game();
@@ -2963,6 +3058,8 @@ function onClick(event) {
   const rackTileEl = event.target.closest('.tile--rack');
   if (rackTileEl) {
     const id = rackTileEl.dataset.tileId;
+    // La lettre touchée et celle qui était choisie (qui redescend), ou celle posée au curseur.
+    if (gesture) motion.arm({ ids: [id, state.selectedTileId] });
     if (state.exchange) {
       if (state.exchange.has(id)) state.exchange.delete(id);
       else state.exchange.add(id);
@@ -2983,12 +3080,15 @@ function onClick(event) {
     const col = Number(cell.dataset.col);
     const pend = state.pending.find((p) => p.row === row && p.col === col);
     if (pend) {
+      // Une lettre choisie prend la place (l'autre rentre au chevalet) ; sinon celle-ci rentre.
+      if (gesture) motion.arm({ ids: [state.selectedTileId, pend.tileId] });
       if (state.selectedTileId) placeTile(state.selectedTileId, row, col);
       else returnTile(pend.tileId);
       return;
     }
     if (g.board[row][col]) return;
     if (state.selectedTileId) {
+      if (gesture) motion.arm({ ids: [state.selectedTileId] });
       placeTile(state.selectedTileId, row, col);
       return;
     }
@@ -3243,6 +3343,8 @@ function onPointerDown(event) {
     startX: event.clientX,
     startY: event.clientY,
     source: el,
+    /** Boîte de la lettre au départ : la lettre glissée part de sa taille. */
+    sourceRect: el.getBoundingClientRect(),
     ghost: null,
     over: null,
     lift: touch ? TOUCH_LIFT : 0,
@@ -3290,6 +3392,8 @@ function onPointerMove(event) {
     drag.ghost.style.setProperty('--ghost', `${drag.size}px`);
     document.body.append(drag.ghost);
     drag.source.classList.add('is-dragging');
+    // La lettre se soulève (taille et inclinaison seulement : left et top suivent le pointeur).
+    motion.lift(drag.ghost, { touch: drag.lift > 0, from: (drag.sourceRect.width || drag.size) / drag.size });
   }
   event.preventDefault();
   const { cell: target, aimY } = dropTarget(drag, event.clientX, event.clientY);
@@ -3307,6 +3411,8 @@ function onPointerMove(event) {
 
 function onPointerUp(event) {
   const current = drag;
+  // Lue avant de retirer la lettre glissée : la lettre lâchée part de là.
+  const ghostRect = current?.ghost?.getBoundingClientRect() ?? null;
   cleanupDrag();
   if (!current?.ghost) {
     // Simple appui : le clic qui suit fait son propre rendu ; sinon on rattrape un rendu différé.
@@ -3314,20 +3420,29 @@ function onPointerUp(event) {
     return;
   }
   suppressClickUntil = Date.now() + 300;
+  const id = current.tileId;
+  const origin = { [id]: ghostRect };
   const { cell, rack, under } = dropTarget(current, event.clientX, event.clientY);
   if (cell) {
     const row = Number(cell.dataset.row);
     const col = Number(cell.dataset.col);
     if (!game().board[row][col]) {
-      placeTile(current.tileId, row, col);
+      // Lâchée sur une case libre : elle s'y pose (une lettre du tour déjà là rentre).
+      const occupant = state.pending.find((p) => p.row === row && p.col === col && p.tileId !== id);
+      motion.arm({ ids: [id, occupant?.tileId], origin });
+      placeTile(id, row, col);
       return;
     }
   }
   if (rack) {
+    // Rangée sur le chevalet : elle glisse à sa place, ses voisines s'écartent.
     const before = under.closest('[data-tile-id]')?.dataset.tileId ?? null;
-    returnTile(current.tileId, before);
+    motion.arm({ ids: [id], rack: true, origin });
+    returnTile(id, before);
     return;
   }
+  // Lâchée ailleurs : elle retourne d'où elle venait.
+  motion.arm({ ids: [id], origin });
   render();
 }
 
@@ -3351,6 +3466,8 @@ function cancelDrag() {
 // ---------- Démarrage ----------
 
 async function boot() {
+  // Le premier affichage ne bouge pas : les mouvements reprennent deux images après (release).
+  motion.hold();
   try {
     const res = await fetch('/api/config');
     state.config = await res.json();
@@ -3401,10 +3518,13 @@ async function boot() {
       // Rien à reprendre : le bandeau de mise à jour n'a plus de raison d'être.
       state.restarting = false;
       if (state.invite?.loading) peekInvite();
+      motion.release();
     }
     renderBanner();
   });
   socket.on('disconnect', (reason) => {
+    // Pendant la coupure et jusqu'à la reprise, l'écran change sans mouvement.
+    motion.hold();
     state.connected = false;
     // Fermeture voulue par le serveur : la même place vient d'être ouverte dans un autre onglet
     // (le plus ancien laisse sa place). Pas de reconnexion ni de reprise automatique ici.
@@ -3430,6 +3550,7 @@ async function boot() {
   });
   socket.on('state', onState);
   render();
+  motion.release();
 }
 
 boot();

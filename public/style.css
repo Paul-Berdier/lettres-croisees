@@ -71,6 +71,12 @@
   --r-l: 14px;
   --shadow: 0 1px 2px rgb(20 30 50 / 0.08), 0 4px 14px rgb(20 30 50 / 0.06);
 
+  /* Courbes des mouvements. Copiées dans public/motion.js (EASE) : les deux copies doivent
+     rester identiques, l'API Web Animations ne lit pas var(). */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-settle: cubic-bezier(0.34, 1.56, 0.64, 1);
+
   color-scheme: light;
 }
 
@@ -1370,6 +1376,13 @@ textarea {
   touch-action: none;
 }
 
+/* Copie d'une lettre du tour qui vole vers sa case (public/motion.js) : la même allure. */
+.fx .tile--flight-pending {
+  background: linear-gradient(170deg, #fff2d6, #f0d9a8 70%);
+  outline: 2px solid var(--enamel);
+  outline-offset: -2px;
+}
+
 /* Lettre du tour : soulevée d'un pixel et cerclée d'ocre (« vous êtes en train de jouer »). */
 .cell > .tile--pending {
   z-index: 2;
@@ -1393,15 +1406,33 @@ textarea {
   box-shadow: 0 0 0 1px var(--chalk);
 }
 
-.tile--fresh {
-  animation: tile-in 360ms ease-out;
+/* Mot ×2 ou ×3 couvert par le coup qui vient d'être joué : un éclair de la case et son facteur
+   au-dessus, le temps d'un mouvement (public/motion.js). Au-dessus des lettres (1 et 2). */
+.cell-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: 3px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ocre);
 }
 
-@keyframes tile-in {
-  from {
-    transform: scale(0.6);
-    opacity: 0;
-  }
+.cell-flash--MT {
+  box-shadow: 0 0 0 2px var(--garance);
+}
+
+.cell-flash__label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  transform: translateX(-50%);
+  font: 700 calc(100cqw / 15 * 0.42) var(--font-display);
+  line-height: 1.1;
+  color: var(--chalk);
+  background: var(--enamel-deep);
+  padding: 0 0.25em;
+  border-radius: 2px;
+  white-space: nowrap;
 }
 
 /* Chevalet et actions */
@@ -1540,12 +1571,27 @@ textarea {
   font-size: calc(var(--rt) * 0.62);
   cursor: grab;
   touch-action: none;
-  transition: transform 120ms, box-shadow 120ms;
 }
 
 .tile--rack[aria-pressed='true'] {
   transform: translateY(-6px);
   box-shadow: inset 0 -3px 0 var(--buis-edge), 0 0 0 3px var(--ocre), 0 6px 10px rgb(0 0 0 / 0.3);
+}
+
+/* Une lettre enfoncée sous le doigt ou la souris : elle répond tout de suite. Le reste de ses
+   mouvements (choisie, posée, rangée) est joué par public/motion.js. */
+@media (prefers-reduced-motion: no-preference) {
+  .tile--rack {
+    transition: transform 120ms var(--ease-out);
+  }
+
+  .tile--rack:active:not(.is-dragging) {
+    transform: scale(0.96);
+  }
+
+  .tile--rack[aria-pressed='true']:active {
+    transform: translateY(-6px) scale(0.96);
+  }
 }
 
 .tile--rack.is-dragging {
@@ -1574,6 +1620,89 @@ textarea {
 /* Au doigt, le script la place au-dessus de la case visée : on la centre sur ce point. */
 .drag-ghost--lifted {
   translate: -50% -50%;
+}
+
+/* Calque des mouvements (public/motion.js) : une lettre qui vole du chevalet au plateau, la fête
+   des sept lettres. Au-dessus du plateau et du bandeau (30), sous le bandeau de connexion (60),
+   les notifications (70), la lettre glissée (1000) et les boîtes de dialogue. Il ne capte aucun
+   clic : on peut toujours toucher ce qui est dessous. */
+.fx {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fx .tile--flight {
+  position: absolute;
+  margin: 0;
+  pointer-events: none;
+  box-shadow: inset 0 -2px 0 var(--buis-edge), 0 8px 18px rgb(0 0 0 / 0.3);
+}
+
+/* Sept lettres d'un coup : une gerbe de petits jetons aux couleurs du jeu, et « +50 ». */
+.burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.burst__bit {
+  --b: 7px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--b);
+  height: var(--b);
+  margin: calc(var(--b) / -2) 0 0 calc(var(--b) / -2);
+  border-radius: 1.5px;
+  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.25);
+}
+
+.burst__bit--s {
+  --b: 6px;
+}
+
+.burst__bit--l {
+  --b: 9px;
+}
+
+.burst__bit--ocre {
+  background: var(--ocre);
+}
+
+.burst__bit--garance {
+  background: var(--garance);
+}
+
+.burst__bit--vert {
+  background: var(--vert);
+}
+
+.burst__bit--ciel {
+  background: var(--ciel);
+}
+
+.burst__bit--buis {
+  background: var(--buis);
+}
+
+/* Craie sur garance : plus de 8:1. */
+.burst__label {
+  position: absolute;
+  left: 0;
+  bottom: 14px;
+  padding: 1px 8px 2px;
+  border-radius: var(--r-s);
+  background: var(--garance);
+  color: var(--chalk);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.3);
+  font-family: var(--font-display);
+  font-size: var(--fs-5);
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .actions {
@@ -1708,6 +1837,25 @@ textarea {
   font-size: 24px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* Lueur d'ocre du joueur qui prend la main (et de celui qui arrive au salon), posée par
+   public/motion.js le temps d'un mouvement : au-dessus du fond de la ligne, sous son texte. */
+.carnet li,
+.chip,
+.lobby__players li,
+.turn__who {
+  position: relative;
+  isolation: isolate;
+}
+
+.turn-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ocre) 40%, transparent);
 }
 
 .scores__room {
@@ -2199,6 +2347,67 @@ textarea {
   background: rgb(10 18 34 / 0.55);
 }
 
+/* Les boîtes s'ouvrent (200 ms) et se ferment (140 ms) en fondu, seulement quand les mouvements
+   sont permis (html[data-motion='on'], voir public/motion.js) : celle qu'ouvre le premier rendu
+   (rechargement, reprise) apparaît d'un coup. Ouverte et au repos, la boîte n'a ni scale ni
+   translate : elle deviendrait le bloc conteneur des notifications fixes (#toasts) qui y passent. */
+:root[data-motion='on'] .dialog {
+  transition:
+    opacity 140ms var(--ease-out),
+    scale 140ms var(--ease-out),
+    translate 140ms var(--ease-out),
+    overlay 140ms var(--ease-out) allow-discrete,
+    display 140ms var(--ease-out) allow-discrete;
+}
+
+:root[data-motion='on'] .dialog::backdrop {
+  transition:
+    opacity 140ms var(--ease-out),
+    overlay 140ms var(--ease-out) allow-discrete,
+    display 140ms var(--ease-out) allow-discrete;
+}
+
+:root[data-motion='on'] .dialog[open],
+:root[data-motion='on'] .dialog[open]::backdrop {
+  transition-duration: 200ms;
+}
+
+/* Fermée (et pendant le fondu de sortie) : elle ne capte plus aucun clic. */
+.dialog:not([open]) {
+  opacity: 0;
+  scale: 0.98;
+  pointer-events: none;
+}
+
+.dialog:not([open])::backdrop {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Une notification est passée dans la boîte (placeFeedback) : fondu seul. Un scale ou un
+   translate, même le temps du mouvement, ferait de la boîte le bloc conteneur de cette
+   notification fixe, qui sauterait d'une place à l'autre à la fin du mouvement. */
+.dialog:not([open]):has(> .toasts > .toast) {
+  scale: none;
+}
+
+@starting-style {
+  :root[data-motion='on'] .dialog[open] {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
+
+  :root[data-motion='on'] .dialog[open]:has(> .toasts > .toast) {
+    scale: none;
+    translate: none;
+  }
+
+  :root[data-motion='on'] .dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
 .dialog__body {
   padding: 22px 22px 18px;
   display: grid;
@@ -2381,8 +2590,10 @@ kbd {
   color: var(--chalk);
 }
 
-/* --toast-dir : sens d'arrivée des notifications (1 : du bas, -1 : du haut), lu par les
-   animations. Ancrées en bas de l'écran, elles montent ; en haut (téléphone), elles descendent. */
+/* --toast-dir : sens d'arrivée des notifications (1 : du bas, -1 : du haut), lu par
+   public/motion.js. Ancrées en bas de l'écran, elles montent ; en haut (téléphone), elles
+   descendent. Leurs mouvements sont joués par le script : déplacées dans une boîte de dialogue
+   et revenues, elles ne rejouent pas leur arrivée (une animation CSS repartirait). */
 .toasts {
   --toast-dir: 1;
   position: fixed;
@@ -2405,7 +2616,6 @@ kbd {
   color: var(--chalk);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
   font-weight: 500;
-  animation: toast-in 180ms ease-out;
 }
 
 .toast--error {
@@ -2438,13 +2648,6 @@ kbd {
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-  }
 }
 
 /* Partie sur grand écran : les notifications se posent au bas de la colonne de droite (sur
@@ -2671,10 +2874,6 @@ kbd {
     top: calc(8px + env(safe-area-inset-top));
     bottom: auto;
   }
-
-  .toast {
-    animation-name: toast-down;
-  }
 }
 
 /* Les cinq jetons du code du salon tiennent sur une ligne, même à 320 px. */
@@ -2687,13 +2886,6 @@ kbd {
     width: 40px;
     height: 44px;
     font-size: var(--fs-5);
-  }
-}
-
-@keyframes toast-down {
-  from {
-    opacity: 0;
-    translate: 0 -8px;
   }
 }
 
@@ -2829,10 +3021,6 @@ kbd {
     bottom: var(--toast-bottom, calc(var(--dock-h, 200px) + 6px));
   }
 
-  body:has(> #app .game__dock) > .toasts > .toast {
-    animation-name: toast-in;
-  }
-
   body:has(> #app .game__dock) > .toasts > .toast:not(:last-child) {
     display: none;
   }
@@ -2960,7 +3148,8 @@ kbd {
     outline-offset: 2px;
   }
 
-  .tile--pending {
+  .tile--pending,
+  .fx .tile--flight-pending {
     outline-color: Highlight;
   }
 
@@ -3002,12 +3191,22 @@ kbd {
     background: CanvasText;
     forced-color-adjust: none;
   }
+
+  /* Ornements des mouvements : sans couleurs à eux, ils ne diraient rien ici. */
+  .turn-glow,
+  .cell-flash,
+  .fx .burst {
+    display: none;
+  }
 }
 
+/* Mouvements réduits : rien ne bouge. Les mouvements joués par le script (public/motion.js)
+   vérifient eux-mêmes cette préférence : cette règle n'arrête pas el.animate(). */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  ::backdrop {
     animation: none !important;
     transition: none !important;
   }
