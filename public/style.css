@@ -206,7 +206,8 @@ textarea {
 
 .field input,
 .field select,
-.chat__form input {
+.chat__form input,
+.dico__form input {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
@@ -217,7 +218,8 @@ textarea {
 
 .field input:focus,
 .field select:focus,
-.chat__form input:focus {
+.chat__form input:focus,
+.dico__form input:focus {
   border-color: var(--focus);
   outline: 2px solid var(--focus);
   outline-offset: 0;
@@ -338,6 +340,30 @@ textarea {
 
 .choice .btn {
   justify-self: start;
+}
+
+/* « Jouer contre l'ordinateur » : sur toute la largeur, sous les deux autres choix. */
+.choice--solo {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 16px;
+}
+
+.choice__text {
+  display: grid;
+  gap: 10px;
+}
+
+.choice__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.choice__row .field {
+  min-width: 9em;
 }
 
 #code {
@@ -647,6 +673,47 @@ textarea {
 .dot--on {
   background: var(--success);
   opacity: 1;
+}
+
+/* L'ordinateur : une pastille carrée, jamais « hors ligne ». */
+.dot--bot {
+  border-radius: 2px;
+  background: var(--ciel);
+  opacity: 1;
+}
+
+.tag--bot {
+  background: color-mix(in srgb, var(--ciel) 26%, transparent);
+}
+
+.lobby__remove {
+  margin-left: auto;
+  min-height: 34px;
+  padding: 4px 10px;
+}
+
+.lobby__bot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lobby__bot .field {
+  min-width: 10em;
+}
+
+.lobby__settings {
+  display: grid;
+  gap: 12px;
+}
+
+/* Victoires des parties déjà jouées dans le salon. */
+.series {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 15px;
 }
 
 .lobby__start {
@@ -1282,6 +1349,13 @@ textarea {
   cursor: pointer;
 }
 
+/* Quatre onglets (et un nombre de messages non lus) tiennent sur les plus petits écrans. */
+@media (max-width: 380px) {
+  .tabs__tab {
+    padding-inline: 4px;
+  }
+}
+
 .tabs__tab[aria-selected='true'],
 .lobby .tabs__title {
   color: var(--ink);
@@ -1366,6 +1440,60 @@ textarea {
 .history__bingo {
   color: var(--success);
   font-weight: 600;
+}
+
+/* Un mot joué ouvre l'onglet « Dico ». */
+.history__word {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.history__word:hover {
+  text-decoration-style: solid;
+}
+
+/* Onglet « Dico » */
+.dico {
+  display: grid;
+  gap: 12px;
+}
+
+.dico__form {
+  display: flex;
+  gap: 8px;
+}
+
+.dico__answer strong {
+  letter-spacing: 0.03em;
+}
+
+.dico__answer--ok strong {
+  color: var(--success);
+}
+
+.dico__answer--bad strong {
+  color: var(--danger);
+}
+
+.dico__links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.dico__links a {
+  color: var(--ink);
+  font-weight: 600;
+  text-underline-offset: 3px;
 }
 
 .empty {
@@ -1537,6 +1665,17 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.end .series {
+  margin-top: -8px;
+}
+
+/* « Revanche » et qui est prêt. */
+.rematch {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
 }
 
 /* Boîtes de dialogue */
@@ -1899,6 +2038,10 @@ kbd {
     grid-template-columns: 1fr;
   }
 
+  .choice--solo {
+    grid-template-columns: 1fr;
+  }
+
   .home__form {
     padding: 16px;
   }
@@ -2164,6 +2307,12 @@ kbd {
 
   .dot--on {
     background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  /* L'ordinateur : un carré vide, distinct du point « en ligne ». */
+  .dot--bot {
+    background: Canvas;
     forced-color-adjust: none;
   }
 

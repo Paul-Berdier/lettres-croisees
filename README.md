@@ -11,6 +11,10 @@ partage le code ou le lien d'invitation.
 ## Fonctionnalités
 
 - Salons de 2 à 4 joueurs, rejoints par code (5 caractères) ou par lien.
+- Partie seul contre l'ordinateur, en un clic depuis l'accueil, à trois niveaux (facile, moyen,
+  fort). L'hôte d'un salon peut aussi donner une place libre à l'ordinateur. Il joue de vrais
+  mots du dictionnaire, après un court temps de réflexion, et ses coups sont arbitrés comme ceux
+  des joueurs.
 - Plateau 15×15 avec cases bonus (lettre ×2, lettre ×3, mot ×2, mot ×3), 102 jetons dont 2 jokers.
 - Règles arbitrées par le serveur : alignement, continuité, premier mot sur l'étoile centrale,
   mots reliés, vérification de tous les mots formés dans le dictionnaire, bonus de 50 points
@@ -22,7 +26,16 @@ partage le code ou le lien d'invitation.
   (clic sur une case, frappe du mot, `Espace` change le sens, `Entrée` joue, `Échap` reprend tout).
 - Chronomètre par tour optionnel (1 à 10 minutes), passe du tour d'un joueur hors ligne.
 - Reprise de la partie après rechargement de la page, coupure réseau ou redémarrage du serveur.
-- Discussion, historique des coups, lettres restantes, revanche dans le même salon.
+- Discussion, historique des coups, lettres restantes.
+- Revanche en un clic pour tout le monde : la partie suivante commence quand tous les joueurs
+  présents sont prêts, avec les mêmes réglages. Un joueur parti sans répondre est attendu 30 s,
+  puis la revanche part sans lui. Les victoires de chaque manche sont comptées dans le salon.
+  Si l'hôte est absent depuis 30 s, un autre joueur prend son rôle.
+- Quand tous les joueurs humains ont abandonné, la partie s'arrête : l'ordinateur ne joue pas
+  seul contre lui-même.
+- Onglet « Dico » : « ce mot existe ? » dans le dictionnaire du jeu, avec un lien vers la
+  définition de chaque graphie sur le Wiktionnaire (« peche » : pêche, péché, pèche, pêché).
+  Chaque mot de l'historique y mène. L'hôte peut l'interdire pendant la partie.
 - Interface en français, adaptée au mobile, thème clair ou sombre selon le système.
 
 ## Dictionnaire
@@ -36,6 +49,22 @@ Pour l'ajuster, modifiez puis redéployez :
 
 - `data/ajouts.txt` : mots acceptés en plus (un par ligne) ;
 - `data/retraits.txt` : mots refusés.
+
+Les sources et leurs licences sont détaillées dans [`data/SOURCES.md`](data/SOURCES.md).
+
+Quand un joueur appuie sur « Jouer » avec un mot absent du dictionnaire, le serveur écrit une
+ligne `Mot refusé : …` dans son journal : le mot seulement, sans pseudo, code de salon ni
+adresse (l'aperçu, envoyé à chaque lettre posée, n'écrit rien). Pour relire ces mots et ajouter
+les bons à `data/ajouts.txt` :
+
+```powershell
+railway logs | Select-String 'Mot refusé'
+```
+
+(sous Linux ou macOS : `railway logs | grep 'Mot refusé'`).
+
+Les liens « Définition de … » de l'onglet « Dico » mènent au Wiktionnaire. Le jeu n'en charge
+ni n'en recopie aucun contenu : ce sont de simples liens, ouverts dans un nouvel onglet.
 
 ## Lancer en local
 
@@ -101,7 +130,10 @@ non accessible en écriture (`EACCES`), définissez la variable `RAILWAY_RUN_UID
 Le serveur s'arrête de lui-même au bout de 8 s si l'arrêt propre n'a pas abouti : gardez
 `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` au-dessus de cette durée.
 
-Les limites anti-abus (création de salons) s'appliquent par adresse IP. Sur Railway, le serveur
+Les limites anti-abus s'appliquent par adresse IP : création de salons, 30 connexions ouvertes
+en même temps au plus (variable `MAX_CONNECTIONS_PER_IP` pour l'ajuster, par exemple pour une
+école derrière une seule adresse), et 30 codes de salon inconnus tentés en 10 minutes au plus.
+Une même place tient au plus 4 onglets : le plus ancien est fermé, et il l'indique. Sur Railway, le serveur
 lit l'en-tête `X-Real-IP`, que le proxy de Railway réécrit avec l'adresse réelle du visiteur.
 Ailleurs, il utilise l'adresse de la connexion. Derrière un autre proxy qui réécrit `X-Real-IP`,
 définissez `TRUST_PROXY=1`. Sans un tel proxy, n'activez pas cette option : l'en-tête serait
@@ -126,8 +158,10 @@ version déployée (`version`).
 
 ## Organisation du code
 
-- `src/game/` : règles du jeu (plateau, sac, validation des coups, score, déroulement).
-- `src/rooms.js` : salons, joueurs, jetons de reprise, chronomètre, nettoyage des salons inactifs.
+- `src/game/` : règles du jeu (plateau, sac, validation des coups, score, déroulement), et
+  l'ordinateur : générateur de coups (`solver.js`) et choix du coup selon le niveau (`bot.js`).
+- `src/rooms.js` : salons, joueurs (et ordinateur), jetons de reprise, chronomètre, revanche,
+  nettoyage des salons inactifs.
 - `src/store.js` : sauvegarde des salons (un fichier JSON par salon) et restauration au démarrage.
 - `src/app.js` : serveur HTTP (Express) et événements temps réel (Socket.IO).
 - `src/process.js` et `src/server.js` : démarrage, arrêt propre et plantages du processus.

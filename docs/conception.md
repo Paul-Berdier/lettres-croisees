@@ -24,13 +24,17 @@ et des valeurs de lettres originaux.
     des lettres restantes.
 - Aperçu des mots formés et du score avant de valider.
 - Chronomètre par tour optionnel, reprise après rechargement ou coupure,
-  abandon, revanche, chat, historique des coups, lettres restantes.
+  abandon, revanche en un clic, chat, historique des coups, lettres restantes.
+- Partie seul contre l'ordinateur, ou ordinateur à une place libre du salon,
+  à trois niveaux.
+- « Ce mot existe ? » : vérification d'un mot dans le dictionnaire du jeu, avec
+  un lien vers sa définition sur le Wiktionnaire.
 - Interface en français, utilisable à la souris, au clavier et au doigt.
 
 ## Non-objectifs
 
-- Comptes utilisateurs, classement, historique des parties terminées.
-- Adversaire contrôlé par l'ordinateur.
+- Comptes utilisateurs, classement, historique des parties terminées (seul le
+  décompte des victoires d'un salon est gardé, le temps que le salon existe).
 - Mode « contestation » : un mot hors dictionnaire est simplement refusé
   et le joueur peut corriger son coup.
 
@@ -64,6 +68,58 @@ sans tiret ni apostrophe, abréviations d'unités retirées.
 - Railway : `node src/server.js`, contrôle de santé sur `/health`, port fourni par `PORT`,
   volume monté sur `/data`.
 
+## Ordinateur
+
+- **Générateur de coups** (`src/game/solver.js`, algorithme d'Appel et Jacobson) :
+  arbre des mots construit une fois au démarrage (environ 590 000 nœuds, 6 Mo,
+  moins de 100 ms). Mesuré sur 400 tours en parties ordinateur contre ordinateur :
+  médiane 0,4 ms, 99 % sous 9 ms, au pire 40 ms (deux jokers). Le calcul se fait
+  dans le minuteur du salon, jamais dans un gestionnaire de requête ; un coup
+  préparé en plus de 150 ms est signalé dans le journal.
+- **Niveaux** (`src/game/bot.js`) : « fort » joue le meilleur coup (un joker
+  seulement s'il rapporte 15 points de plus), « moyen » un coup entre 55 % et 85 %
+  du meilleur, « facile » un mot court parmi les coups moyens. Sans coup, il
+  échange ou passe. `Game` reste le seul arbitre : un coup refusé passe le tour.
+- **Dans le salon.** L'ordinateur est une place sans jeton de reprise, ajoutée
+  par l'hôte au salon d'attente (ou d'emblée pour une partie seul). Il joue 1,2 à
+  2,5 s après le début de son tour, sans chronomètre. Il est toujours « en
+  ligne », mais ne compte jamais comme joueur connecté : un salon où il reste seul
+  est nettoyé comme un salon vide, et il ne devient jamais l'hôte. Sauvegardé avec
+  le salon (`players[].bot`), il rejoue après un redémarrage si c'était son tour.
+
+## Revanche et hôte
+
+- Chaque joueur dit « Revanche » (ou se ravise) ; la partie suivante commence
+  quand chaque joueur humain est prêt ou n'est plus attendu, avec les mêmes
+  réglages et un nouvel ordre tiré au sort. Un joueur qui n'a pas répondu est
+  attendu tant qu'il est connecté, et encore 30 s après son départ : une coupure
+  passagère ne le laisse pas de côté, et un départ ne bloque pas les autres. Un
+  minuteur lance la revanche à la fin de ce délai (le nettoyage périodique sert de
+  filet). L'ordinateur n'est jamais attendu. Le client affiche le même compte :
+  « Prêts : Bruno (1/2). Alice est hors ligne : on l'attend encore 25 s. »
+- Hors partie, un hôte hors ligne depuis 30 s laisse son rôle au joueur qui agit
+  à sa place : au salon d'attente, les joueurs présents voient alors ses
+  commandes. Après une partie, le nettoyage périodique le passe au premier joueur
+  présent. Au salon d'attente, le nettoyage ne change pas l'hôte : sa place est
+  libérée au bout de 3 minutes.
+- Quand plus aucun humain n'est en lice (tous ont abandonné), les places de
+  l'ordinateur abandonnent à leur tour, la plus faible d'abord : la partie
+  s'arrête, le mieux placé l'emporte, et la revanche est possible tout de suite.
+- Le résultat de chaque partie (gagnants, scores) est noté une fois ; les
+  20 derniers sont gardés et sauvegardés avec le salon.
+
+## Garde-fous
+
+- 30 connexions simultanées au plus par adresse (`MAX_CONNECTIONS_PER_IP`),
+  4 onglets au plus sur une même place (le plus ancien est fermé).
+- Une action sans effet (réglage inchangé) ne diffuse rien ; la vue d'un joueur
+  est calculée une fois par diffusion, quel que soit son nombre d'onglets.
+- Pseudo, message et code qui ne sont pas du texte sont refusés sans calcul.
+- 30 codes de salon inconnus au plus par adresse en 10 minutes, pour rejoindre
+  ou regarder une invitation. La limite est vérifiée avant de chercher le salon :
+  elle ne révèle pas si un code existe.
+- « Ce mot existe ? » : 20 vérifications au plus par connexion en 10 s.
+
 ## Sauvegarde des salons
 
 Les salons restent en mémoire pendant le jeu ; le disque sert à survivre aux
@@ -76,7 +132,8 @@ redéploiements, redémarrages et plantages.
   temporaire, synchronisation sur disque, puis renommage. Les modifications sont
   regroupées (200 ms) et les écritures d'un même salon restent dans l'ordre.
 - **Contenu.** Joueurs et jetons de reprise (nécessaires pour reprendre sa place),
-  réglages, discussion, temps de tour restant, temps déjà passé sans activité ni
+  ordinateur et son niveau, réglages, discussion, résultats des parties du salon,
+  temps de tour restant, temps déjà passé sans activité ni
   joueur connecté (`idleMs`) et partie complète : plateau, sac dans son ordre,
   chevalets, scores, historique. Ni les connexions, ni l'adresse IP du créateur. Les
   jetons ne sont jamais écrits dans le journal.
